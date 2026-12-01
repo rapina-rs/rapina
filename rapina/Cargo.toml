@@ -120,7 +120,7 @@ async-stream = "0.3"
 criterion = { version = "0.5", features = ["html_reports"] }
 insta = "1"
 matchit = "0.9"
-nix = { version = "0.31", features = ["signal"] }
+nix = { version = "0.32", features = ["signal"] }
 # In-memory span exporter for the otel propagation/export test.
 opentelemetry_sdk = { version = "0.33", features = ["testing"] }
 serial_test = "4"
