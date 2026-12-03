@@ -38,6 +38,11 @@ ignore = [
     "RUSTSEC-2026-0459",
     # chrono: unmaintained, no safe upgrade. Direct dep of rapina-cli.
     "RUSTSEC-2026-0543",
+    # curve25519-dalek: AVX-512 backend gives wrong scalar multiplication results. No fixed 4.x
+    # release, locked by jsonwebtoken v11 -> ed25519-dalek 2.x (curve25519-dalek ^4). Only hits
+    # nightly builds running on AVX-512 CPUs, and the worst case is a valid EdDSA signature
+    # under an attacker-chosen key failing to verify. JWT keys come from the app, not the token.
+    "RUSTSEC-2026-0620",
 ]
 
 [sources]
