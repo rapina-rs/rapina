@@ -3,6 +3,11 @@
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+use crate::auth::PublicRoutes;
+
+/// A security requirement: scheme name -> required scopes.
+pub type SecurityRequirement = BTreeMap<String, Vec<String>>;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct OpenApiSpec {
     pub openapi: String,
@@ -10,6 +15,8 @@ pub struct OpenApiSpec {
     pub paths: BTreeMap<String, PathItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub components: Option<Components>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security: Option<Vec<SecurityRequirement>>,
 }
 
 impl OpenApiSpec {
@@ -23,6 +30,7 @@ impl OpenApiSpec {
             },
             paths: BTreeMap::new(),
             components: None,
+            security: None,
         }
     }
 }
@@ -65,6 +73,9 @@ pub struct Operation {
     #[serde(rename = "requestBody", skip_serializing_if = "Option::is_none")]
     pub request_body: Option<RequestBody>,
     pub responses: BTreeMap<String, Response>,
+    /// `Some(vec![])` marks a public operation; `None` inherits the global requirement.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub security: Option<Vec<SecurityRequirement>>,
 }
 
 impl Default for Operation {
@@ -84,6 +95,7 @@ impl Default for Operation {
             parameters: Vec::new(),
             request_body: None,
             responses,
+            security: None,
         }
     }
 }
@@ -148,6 +160,27 @@ pub enum Schema {
 pub struct Components {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub schemas: BTreeMap<String, serde_json::Value>,
+    #[serde(rename = "securitySchemes", skip_serializing_if = "BTreeMap::is_empty")]
+    pub security_schemes: BTreeMap<String, SecurityScheme>,
+}
+
+/// An entry in `components.securitySchemes`
+#[derive(Debug, Clone, Serialize)]
+pub struct SecurityScheme {
+    #[serde(rename = "type")]
+    pub scheme_type: String,
+    pub scheme: String,
+    #[serde(rename = "bearerFormat", skip_serializing_if = "Option::is_none")]
+    pub bearer_format: Option<String>,
+}
+
+/// Name of the bearer security scheme used when auth is configured.
+const BEARER_AUTH: &str = "bearerAuth";
+
+fn bearer_requirement() -> SecurityRequirement {
+    let mut req = BTreeMap::new();
+    req.insert(BEARER_AUTH.to_string(), Vec::new());
+    req
 }
 
 /// Generate a JSON Schema for type `T` using OpenAPI 3.0-compatible settings.
@@ -224,12 +257,49 @@ pub fn build_openapi_spec(
     version: &str,
     routes: &[crate::introspection::RouteInfo],
 ) -> OpenApiSpec {
+    build_spec(title, version, routes, None)
+}
+
+/// Like [`build_openapi_spec`], but documents authentication: a global bearer
+/// requirement, `security: []` on routes listed in `public`, and a `401`
+/// response on protected operations.
+pub fn build_openapi_spec_with_auth(
+    title: &str,
+    version: &str,
+    routes: &[crate::introspection::RouteInfo],
+    public: &PublicRoutes,
+) -> OpenApiSpec {
+    build_spec(title, version, routes, Some(public))
+}
+
+fn build_spec(
+    title: &str,
+    version: &str,
+    routes: &[crate::introspection::RouteInfo],
+    public: Option<&PublicRoutes>,
+) -> OpenApiSpec {
     let mut spec = OpenApiSpec::new(title, version);
 
     let mut schemas = BTreeMap::new();
     schemas.insert("ErrorResponse".to_string(), error_response_schema());
 
-    spec.components = Some(Components { schemas });
+    let mut security_schemes = BTreeMap::new();
+    if public.is_some() {
+        security_schemes.insert(
+            BEARER_AUTH.to_string(),
+            SecurityScheme {
+                scheme_type: "http".to_string(),
+                scheme: "bearer".to_string(),
+                bearer_format: Some("JWT".to_string()),
+            },
+        );
+        spec.security = Some(vec![bearer_requirement()]);
+    }
+
+    spec.components = Some(Components {
+        schemas,
+        security_schemes,
+    });
 
     let mut seen_operation_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
 
@@ -361,6 +431,30 @@ pub fn build_openapi_spec(
         operation
             .responses
             .insert("default".to_string(), error_response_ref());
+
+        if let Some(public) = public {
+            if public.is_public(&route.method.to_uppercase(), &route.path) {
+                operation.security = Some(Vec::new());
+            } else {
+                // Inherits the global bearer requirement.
+                let mut content = BTreeMap::new();
+                content.insert(
+                    "application/json".to_string(),
+                    MediaType {
+                        schema: Schema::Ref {
+                            reference: "#/components/schemas/ErrorResponse".to_string(),
+                        },
+                    },
+                );
+                operation
+                    .responses
+                    .entry("401".to_string())
+                    .or_insert(Response {
+                        description: "Unauthorized".to_string(),
+                        content: Some(content),
+                    });
+            }
+        }
 
         let path_item = spec.paths.entry(openapi_path).or_default();
 
@@ -815,5 +909,75 @@ mod tests {
         let spec = build_openapi_spec("Test API", "1.0.0", &routes);
         assert!(spec.paths.contains_key("/posts"));
         assert!(!spec.paths.contains_key("/__rapina/routes"));
+    }
+
+    #[test]
+    fn test_build_openapi_spec_with_auth_documents_security() {
+        let routes = vec![
+            RouteInfo::new(
+                "GET",
+                "/health",
+                "health",
+                None,
+                None,
+                None::<String>,
+                None,
+                Vec::new(),
+                Vec::new(),
+                None::<String>,
+            ),
+            RouteInfo::new(
+                "GET",
+                "/users/:id",
+                "get_user",
+                None,
+                None,
+                None::<String>,
+                None,
+                Vec::new(),
+                Vec::new(),
+                None::<String>,
+            ),
+        ];
+        let mut public = PublicRoutes::new();
+        public.add("GET", "/health");
+        let spec = build_openapi_spec_with_auth("Test API", "1.0.0", &routes, &public);
+        let json = serde_json::to_value(&spec).unwrap();
+
+        assert_eq!(
+            json["components"]["securitySchemes"]["bearerAuth"],
+            serde_json::json!({"type": "http", "scheme": "bearer", "bearerFormat": "JWT"})
+        );
+        assert_eq!(json["security"], serde_json::json!([{"bearerAuth": []}]));
+        // Public operation overrides the global requirement
+        assert_eq!(
+            json["paths"]["/health"]["get"]["security"],
+            serde_json::json!([])
+        );
+        // Protected operation inherits it and documents 401
+        assert!(json["paths"]["/users/{id}"]["get"]["security"].is_null());
+        assert!(json["paths"]["/users/{id}"]["get"]["responses"]["401"].is_object());
+    }
+
+    #[test]
+    fn test_build_openapi_spec_without_auth_has_no_security() {
+        let routes = vec![RouteInfo::new(
+            "GET",
+            "/users",
+            "list_users",
+            None,
+            None,
+            None::<String>,
+            None,
+            Vec::new(),
+            Vec::new(),
+            None::<String>,
+        )];
+        let spec = build_openapi_spec("Test API", "1.0.0", &routes);
+        let json = serde_json::to_value(&spec).unwrap();
+
+        assert!(json.get("security").is_none());
+        assert!(json["components"].get("securitySchemes").is_none());
+        assert!(json["paths"]["/users"]["get"].get("security").is_none());
     }
 }

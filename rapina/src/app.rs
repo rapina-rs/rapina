@@ -18,7 +18,9 @@ use crate::middleware::{
 #[cfg(feature = "rate-limit")]
 use crate::middleware::{RateLimitConfig, RateLimitMiddleware};
 use crate::observability::TracingConfig;
-use crate::openapi::{OpenApiRegistry, build_openapi_spec, openapi_spec};
+use crate::openapi::{
+    OpenApiRegistry, build_openapi_spec, build_openapi_spec_with_auth, openapi_spec,
+};
 #[cfg(feature = "jwks")]
 use crate::prelude::JwksClient;
 use crate::router::Router;
@@ -1116,6 +1118,7 @@ impl Rapina {
         }
 
         // Add auth middleware if configured
+        let auth_enabled = self.auth_config.is_some();
         if let Some(auth_config) = self.auth_config.take() {
             let auth_middleware =
                 AuthMiddleware::with_public_routes(auth_config, self.public_routes.clone());
@@ -1200,7 +1203,16 @@ impl Rapina {
 
         if self.openapi {
             let routes = self.router.routes();
-            let spec = build_openapi_spec(&self.openapi_title, &self.openapi_version, &routes);
+            let spec = if auth_enabled {
+                build_openapi_spec_with_auth(
+                    &self.openapi_title,
+                    &self.openapi_version,
+                    &routes,
+                    &self.public_routes,
+                )
+            } else {
+                build_openapi_spec(&self.openapi_title, &self.openapi_version, &routes)
+            };
             self.state = self.state.with(OpenApiRegistry::new(spec));
             self.router =
                 self.router
