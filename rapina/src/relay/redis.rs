@@ -5,16 +5,20 @@
 //! is not shared across nodes by this implementation.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::StreamExt;
 
 use super::backend::{RelayBackend, RelayFuture, TopicReceiver};
 use crate::error::Error;
 
+const DEFAULT_SUBSCRIBE_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Redis relay backend using a multiplexed connection for publishing.
 pub struct RedisRelayBackend {
     client: redis::Client,
     conn: redis::aio::MultiplexedConnection,
+    subscribe_timeout: Duration,
 }
 
 impl RedisRelayBackend {
@@ -22,7 +26,20 @@ impl RedisRelayBackend {
     pub async fn connect(url: &str) -> Result<Self, redis::RedisError> {
         let client = redis::Client::open(url)?;
         let conn = client.get_multiplexed_async_connection().await?;
-        Ok(Self { client, conn })
+        Ok(Self {
+            client,
+            conn,
+            subscribe_timeout: DEFAULT_SUBSCRIBE_TIMEOUT,
+        })
+    }
+
+    /// Sets the timeout applied when opening a Redis pub/sub connection and
+    /// subscribing to a topic.
+    ///
+    /// Defaults to 5 seconds.
+    pub fn with_subscribe_timeout(mut self, timeout: Duration) -> Self {
+        self.subscribe_timeout = timeout;
+        self
     }
 }
 
@@ -42,58 +59,79 @@ impl RelayBackend for RedisRelayBackend {
         })
     }
 
-    fn subscribe(&self, topic: &str) -> RelayFuture<'_, Box<dyn TopicReceiver>> {
+    fn subscribe(&self, topic: &str) -> RelayFuture<'_, Result<Box<dyn TopicReceiver>, Error>> {
         let client = self.client.clone();
         let topic = topic.to_owned();
+        let subscribe_timeout = self.subscribe_timeout;
 
         Box::pin(async move {
-            // The `RelayBackend::subscribe` contract is infallible (it returns a
-            // receiver, not a `Result`), so a Pub/Sub connection or `SUBSCRIBE`
-            // failure cannot be propagated to the caller here. Log it at `error`
-            // level so the failure is observable rather than silent: the returned
-            // receiver yields `None` on first `recv`, which ends the forwarding
-            // task for this topic.
-            let mut pubsub = match client.get_async_pubsub().await {
-                Ok(pubsub) => pubsub,
-                Err(e) => {
-                    tracing::error!(error = %e, topic = %topic, "relay redis pubsub connection failed");
-                    return Box::new(RedisTopicReceiver {
-                        stream: None,
-                        topic,
-                    }) as Box<dyn TopicReceiver>;
-                }
-            };
+            let mut pubsub =
+                match tokio::time::timeout(subscribe_timeout, client.get_async_pubsub()).await {
+                    Ok(Ok(pubsub)) => pubsub,
+                    Ok(Err(e)) => {
+                        tracing::error!(
+                            error = %e,
+                            topic = %topic,
+                            "relay redis pubsub connection failed"
+                        );
+                        return Err(Error::internal(format!(
+                            "relay redis pubsub connection error: {e}"
+                        )));
+                    }
+                    Err(_) => {
+                        tracing::error!(
+                            topic = %topic,
+                            timeout = ?subscribe_timeout,
+                            "relay redis pubsub connection timed out"
+                        );
+                        return Err(Error::internal(
+                            "relay redis subscribe timed out connecting to pubsub",
+                        ));
+                    }
+                };
 
-            if let Err(e) = pubsub.subscribe(&topic).await {
-                tracing::error!(error = %e, topic = %topic, "relay redis subscribe failed");
-                return Box::new(RedisTopicReceiver {
-                    stream: None,
-                    topic,
-                }) as Box<dyn TopicReceiver>;
+            match tokio::time::timeout(subscribe_timeout, pubsub.subscribe(&topic)).await {
+                Ok(Ok(())) => {}
+                Ok(Err(e)) => {
+                    tracing::error!(error = %e, topic = %topic, "relay redis subscribe failed");
+                    return Err(Error::internal(format!("relay redis subscribe error: {e}")));
+                }
+                Err(_) => {
+                    tracing::error!(
+                        topic = %topic,
+                        timeout = ?subscribe_timeout,
+                        "relay redis subscribe timed out"
+                    );
+                    return Err(Error::internal(
+                        "relay redis subscribe timed out waiting for SUBSCRIBE",
+                    ));
+                }
             }
 
             let (_sink, stream) = pubsub.split();
-            Box::new(RedisTopicReceiver {
-                stream: Some(stream),
-                topic,
-            }) as Box<dyn TopicReceiver>
+            Ok(Box::new(RedisTopicReceiver { stream, topic }) as Box<dyn TopicReceiver>)
         })
     }
 }
 
 /// Receives messages from a dedicated Redis pub/sub connection.
+///
+/// One dedicated connection per topic: dropping the receiver drops `stream` and
+/// closes the connection, which Redis treats as an implicit unsubscribe. No
+/// explicit `UNSUBSCRIBE` is needed here (and it couldn't run in `Drop` anyway
+/// because `Drop` is sync while `UNSUBSCRIBE` is async). Explicit `UNSUBSCRIBE`
+/// only becomes necessary with a shared connection (planned as a follow-up),
+/// and even then it lives in the backend's refcounted subscription management.
 struct RedisTopicReceiver {
-    stream: Option<redis::aio::PubSubStream>,
+    stream: redis::aio::PubSubStream,
     topic: String,
 }
 
 impl TopicReceiver for RedisTopicReceiver {
     fn recv(&mut self) -> RelayFuture<'_, Option<Arc<String>>> {
         Box::pin(async move {
-            let stream = self.stream.as_mut()?;
-
             loop {
-                let Some(msg) = stream.next().await else {
+                let Some(msg) = self.stream.next().await else {
                     tracing::warn!(topic = %self.topic, "relay redis subscription stream ended");
                     return None;
                 };
@@ -126,22 +164,8 @@ impl TopicReceiver for RedisTopicReceiver {
     }
 }
 
-impl Drop for RedisTopicReceiver {
-    fn drop(&mut self) {
-        // One dedicated connection per topic: dropping the stream closes the
-        // connection, and Redis treats that as an implicit unsubscribe. No explicit
-        // UNSUBSCRIBE is needed here (and it couldn't run anyway because Drop is sync,
-        // UNSUBSCRIBE is async). Explicit UNSUBSCRIBE only becomes necessary with a
-        // shared connection (planned as follow-up), and even then it lives in the
-        // backend's refcounted subscription management, not in this Drop.
-        self.stream.take();
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use tokio::time::timeout;
 
     use super::*;
@@ -158,7 +182,10 @@ mod tests {
             .expect("Redis connection failed for publisher");
 
         let topic = "rapina:test:relay";
-        let mut receiver = subscriber.subscribe(topic).await;
+        let mut receiver = subscriber
+            .subscribe(topic)
+            .await
+            .expect("Redis subscribe failed");
         publisher
             .push(topic, Arc::new(r#"{"ok":true}"#.to_owned()))
             .await
@@ -199,7 +226,7 @@ mod tests {
             .expect("Redis expected-topic subscribe failed");
         let (_sink, stream) = pubsub.split();
         let mut receiver = RedisTopicReceiver {
-            stream: Some(stream),
+            stream,
             topic: topic.to_owned(),
         };
 

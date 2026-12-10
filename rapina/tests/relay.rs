@@ -370,7 +370,10 @@ mod redis_tests {
     async fn test_undecodable_payload_does_not_end_subscription() {
         let (subscriber, publisher) = redis_backends().await;
         let topic = "rapina:test:relay:undecodable";
-        let mut receiver = subscriber.subscribe(topic).await;
+        let mut receiver = subscriber
+            .subscribe(topic)
+            .await
+            .expect("Redis subscribe failed");
 
         let client = redis::Client::open(REDIS_URL).expect("invalid Redis URL");
         let mut conn = client
@@ -397,7 +400,10 @@ mod redis_tests {
     async fn test_foreign_channel_does_not_end_subscription() {
         let (subscriber, publisher) = redis_backends().await;
         let topic = "rapina:test:relay:expected";
-        let mut receiver = subscriber.subscribe(topic).await;
+        let mut receiver = subscriber
+            .subscribe(topic)
+            .await
+            .expect("Redis subscribe failed");
 
         publisher
             .push(

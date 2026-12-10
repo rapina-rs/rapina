@@ -7,9 +7,6 @@
 //! Uses `BoxFuture` returns instead of `async_trait` to avoid the macro
 //! overhead on the hot push path, following the same pattern as
 //! [`CacheBackend`](crate::cache::CacheBackend).
-//!
-// TODO: relay-redis feature — add RedisBackend behind a feature flag,
-// following the same pattern as cache_redis.rs.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -39,9 +36,12 @@ pub trait RelayBackend: Send + Sync + 'static {
 
     /// Subscribe to a topic, returning a receiver that yields messages.
     ///
+    /// Returns `Err` when the backend cannot establish the subscription (for
+    /// example, when a remote pub/sub broker is unreachable or times out).
+    ///
     /// The returned [`TopicReceiver`] should handle cleanup in its `Drop`
     /// impl (e.g. removing empty broadcast channels from the topic map).
-    fn subscribe(&self, topic: &str) -> RelayFuture<'_, Box<dyn TopicReceiver>>;
+    fn subscribe(&self, topic: &str) -> RelayFuture<'_, Result<Box<dyn TopicReceiver>, Error>>;
 }
 
 /// Receives messages for a single topic subscription.
@@ -82,7 +82,7 @@ impl RelayBackend for InMemoryBackend {
         Box::pin(std::future::ready(Ok(())))
     }
 
-    fn subscribe(&self, topic: &str) -> RelayFuture<'_, Box<dyn TopicReceiver>> {
+    fn subscribe(&self, topic: &str) -> RelayFuture<'_, Result<Box<dyn TopicReceiver>, Error>> {
         let tx = self
             .topics
             .entry(topic.to_owned())
@@ -94,9 +94,9 @@ impl RelayBackend for InMemoryBackend {
             topic: topic.to_owned(),
             topics: Arc::clone(&self.topics),
         };
-        Box::pin(std::future::ready(
+        Box::pin(std::future::ready(Ok(
             Box::new(receiver) as Box<dyn TopicReceiver>
-        ))
+        )))
     }
 }
 
