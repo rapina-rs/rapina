@@ -426,7 +426,9 @@ impl Rapina {
     /// Registers a route as public (no authentication required).
     ///
     /// Use this for routes that should be accessible without a JWT token.
-    /// Routes starting with `/__rapina` are automatically public.
+    /// `path` must be the exact route pattern, including parameter names
+    /// (e.g. `/users/:id`), and `prepare()` panics when no registered route
+    /// matches. The `/__rapina` introspection routes are automatically public.
     ///
     /// # Example
     ///
@@ -1219,6 +1221,39 @@ impl Rapina {
                     .get_named("/__rapina/openapi.json", "openapi_spec", openapi_spec);
         }
 
+        // is_public() matches patterns exactly, so a typo'd entry would
+        // silently keep the route protected instead of failing loudly here.
+        if auth_enabled {
+            let unknown: Vec<String> = self
+                .public_routes
+                .iter()
+                .filter(|(method, path)| {
+                    !self
+                        .router
+                        .routes
+                        .iter()
+                        .any(|(m, r)| m.as_str() == *method && r.pattern == *path)
+                })
+                .map(|(method, path)| {
+                    let routes = &self.router.routes;
+                    let hint = routes
+                        .iter()
+                        .find(|(_, r)| r.pattern == path)
+                        .or_else(|| routes.iter().find(|(_, r)| same_shape(&r.pattern, path)))
+                        .map(|(m, r)| format!(r#", did you mean "{} {}""#, m.as_str(), r.pattern))
+                        .unwrap_or_default();
+                    format!(r#"public_route("{method}", "{path}"){hint}"#)
+                })
+                .collect();
+            if !unknown.is_empty() {
+                panic!(
+                    "public_route() matched no registered route: {}. The method is matched \
+                     case-sensitively in uppercase and the path must equal the route pattern exactly",
+                    unknown.join("; ")
+                );
+            }
+        }
+
         // Sort routes so static segments take priority over parameterized ones.
         // This prevents `/users/:id` from shadowing `/users/current`.
         self.router.sort_routes();
@@ -1342,6 +1377,13 @@ impl Default for Rapina {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn same_shape(a: &str, b: &str) -> bool {
+    a.split('/').count() == b.split('/').count()
+        && a.split('/')
+            .zip(b.split('/'))
+            .all(|(x, y)| x.starts_with(':') || x == y)
 }
 
 #[cfg(test)]
