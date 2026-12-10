@@ -95,7 +95,7 @@ use rapina::prelude::*;
 use rapina::relay::RelayConfig;
 
 #[tokio::main]
-async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
+async fn main() -> std::io::Result<()> {
     Rapina::new()
         .with_relay_redis(RelayConfig::default(), "redis://127.0.0.1:6379")
         .await?

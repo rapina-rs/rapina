@@ -365,6 +365,21 @@ mod redis_tests {
         assert!(app.is_ok());
     }
 
+    #[tokio::test]
+    async fn test_with_relay_redis_invalid_url_returns_io_error() {
+        let err: std::io::Error = Rapina::new()
+            .with_relay_redis(RelayConfig::default(), "not-a-valid-redis-url")
+            .await
+            .err()
+            .expect("invalid Redis URL should fail");
+
+        assert_eq!(err.kind(), std::io::ErrorKind::Other);
+        assert!(
+            err.to_string().contains("relay redis connect error:"),
+            "unexpected error message: {err}"
+        );
+    }
+
     #[ignore]
     #[tokio::test]
     async fn test_undecodable_payload_does_not_end_subscription() {

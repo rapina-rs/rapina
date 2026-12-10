@@ -411,17 +411,36 @@ impl Rapina {
     /// to the same Redis instance can publish to each other's WebSocket
     /// subscribers. Presence remains per-node: the relay `PresenceMap` is not
     /// shared across nodes by this implementation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`std::io::Error`] if connecting to Redis fails.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use rapina::prelude::*;
+    /// use rapina::relay::RelayConfig;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> std::io::Result<()> {
+    ///     Rapina::new()
+    ///         .with_relay_redis(RelayConfig::default(), "redis://127.0.0.1:6379")
+    ///         .await?
+    ///         .discover()
+    ///         .listen("127.0.0.1:3000")
+    ///         .await
+    /// }
+    /// ```
     #[cfg(feature = "relay-redis")]
     pub async fn with_relay_redis(
         mut self,
         config: crate::relay::RelayConfig,
         redis_url: &str,
-    ) -> Result<Self, crate::error::Error> {
+    ) -> Result<Self, std::io::Error> {
         let backend = crate::relay::RedisRelayBackend::connect(redis_url)
             .await
-            .map_err(|e| {
-                crate::error::Error::internal(format!("relay redis connect error: {e}"))
-            })?;
+            .map_err(|e| std::io::Error::other(format!("relay redis connect error: {e}")))?;
         self.relay_config = Some(config);
         self.relay_redis_backend = Some(Box::new(backend));
         Ok(self)
