@@ -9,6 +9,7 @@ use crate::auth::PublicRoutes;
 pub type SecurityRequirement = BTreeMap<String, Vec<String>>;
 
 #[derive(Debug, Clone, Serialize)]
+#[non_exhaustive]
 pub struct OpenApiSpec {
     pub openapi: String,
     pub info: Info,
@@ -157,6 +158,7 @@ pub enum Schema {
 
 /// Reusable components
 #[derive(Debug, Clone, Serialize, Default)]
+#[non_exhaustive]
 pub struct Components {
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub schemas: BTreeMap<String, serde_json::Value>,
@@ -214,7 +216,8 @@ fn error_response_schema() -> serde_json::Value {
     })
 }
 
-fn error_response_ref() -> Response {
+/// A JSON response referencing `#/components/schemas/ErrorResponse`.
+fn error_response(description: &str) -> Response {
     let mut content = BTreeMap::new();
     content.insert(
         "application/json".to_string(),
@@ -225,9 +228,13 @@ fn error_response_ref() -> Response {
         },
     );
     Response {
-        description: "Error response".to_string(),
+        description: description.to_string(),
         content: Some(content),
     }
+}
+
+fn error_response_ref() -> Response {
+    error_response("Error response")
 }
 
 /// Convert a snake_case handler name to a human-readable summary.
@@ -437,22 +444,10 @@ fn build_spec(
                 operation.security = Some(Vec::new());
             } else {
                 // Inherits the global bearer requirement.
-                let mut content = BTreeMap::new();
-                content.insert(
-                    "application/json".to_string(),
-                    MediaType {
-                        schema: Schema::Ref {
-                            reference: "#/components/schemas/ErrorResponse".to_string(),
-                        },
-                    },
-                );
                 operation
                     .responses
                     .entry("401".to_string())
-                    .or_insert(Response {
-                        description: "Unauthorized".to_string(),
-                        content: Some(content),
-                    });
+                    .or_insert_with(|| error_response("Unauthorized"));
             }
         }
 
