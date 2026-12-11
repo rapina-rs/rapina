@@ -30,7 +30,7 @@ Enable one of Rapina's database features. Background jobs support PostgreSQL, My
 
 ```toml
 [dependencies]
-rapina = { version = "0.13.1", features = ["postgres"] }
+rapina = { version = "0.14.0", features = ["postgres"] }
 # Or use `features = ["mysql"]` or `features = ["sqlite"]`.
 ```
 
