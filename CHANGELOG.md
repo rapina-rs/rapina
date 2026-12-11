@@ -9,7 +9,10 @@ Routine dependency-only updates are intentionally omitted unless they change use
 
 ## [Unreleased]
 
+## [0.14.0] - 2026-12-11
+
 ### Added
+- **`#[related]` on foreign key fields**: when a table has several foreign keys pointing at the same table, marking one with `#[related]` makes it the default connector used by `find_related` and `find_also_related` (#763).
 - **Startup lifecycle hooks**: `Rapina::on_startup()` registers async hooks that run after `prepare()` and before the listener binds, in registration order, so a failed warm-up aborts startup instead of surfacing on the first request. The first hook that returns `Err` or panics makes `listen()` return a `std::io::Error`; later hooks do not run (#837).
 - **Redis Relay backend**: `relay-redis` feature and `.with_relay_redis()` builder for cross-node WebSocket pub/sub; presence remains per-node (#657).
   - `RelayBackend::subscribe` now returns `Result<Box<dyn TopicReceiver>, Error>`, and a failed subscribe sends an `error` frame instead of `subscribed` so clients can retry; Redis pub/sub connection and `SUBSCRIBE` calls time out after 5 seconds by default (`RedisRelayBackend::with_subscribe_timeout`).
@@ -17,12 +20,15 @@ Routine dependency-only updates are intentionally omitted unless they change use
 - **Per-queue background job configuration**: `poll_interval`, `batch_size`, and `job_timeout` were global, so a queue whose jobs are far heavier than the rest could not be paced differently — raising `job_timeout` for one slow handler lengthened the lease for every queue. `JobConfig::queue_configs()` now takes `QueueConfig` entries that override any of the three per queue, with unset fields inheriting the global value, and a queue named only there is subscribed automatically. Registering an override for a queue that `queues()` does not list is harmless and unused, so one config can be narrowed per process (#794).
 
 ### Changed
+- **Minimum supported Rust version is now 1.89**: `rust-version` declared 1.85, but CI built a pinned nightly in its place, so the declared version was never checked. Rust 1.89 is now required, and CI builds the tree on exactly that toolchain (#862).
 - **One job worker per subscribed queue**: a single worker used to poll every subscribed queue with one `queue IN (…)` statement. Because `LIMIT` and the lease interval are properties of a statement, per-queue `batch_size` and `job_timeout` are only expressible with one statement per queue, so `.jobs()` now spawns one worker per entry in `queues()`, each claiming with `queue = ?`. Workers share the application state and database pool, and the cost is one claim statement per queue per poll cycle instead of one for all of them (#794).
 - **Job workers only reap their own queue**: the reaper had no queue predicate, so a worker subscribed to `default` also reclaimed stranded leases on queues it never polled. Both reaper statements are now scoped to the worker's queue. This is what makes running workers for different queues as separate processes safe, but it does remove the incidental cross-queue cleanup a single worker used to perform — a queue with no worker running will no longer have its expired leases reclaimed by someone else (#794).
 - **Incoming trace IDs are validated**: `TraceIdMiddleware` previously reused any visible-ASCII `x-trace-id` value of any length for the ID available through the `Context` extractor and echoed in the `x-trace-id` response header. An incoming ID is now only used when it is at most 128 bytes of `A-Z a-z 0-9 - _ . :`; otherwise the generated UUID is kept and the request still succeeds. When `x-trace-id` is absent, `x-request-id` is read with the same check, so request IDs from upstream proxies or clients flow through. The response header stays `x-trace-id` (#841).
 - **`#[public]` must sit on a route handler**: `#[public]` on a function without `#[get]`, `#[post]`, `#[put]`, `#[patch]` or `#[delete]`, including `#[relay]` and `#[job]` handlers, used to do nothing and is now a compile error, and so is `#[public]` with arguments. `rapina::discovery::PublicMarker` is removed; a discovered route is public only when its own `RouteDescriptor::is_public` is set (#832).
 
 ### Fixed
+- **Entity types as primary keys in join tables**: `#[primary_key(...)]` rejected entity-typed fields, so the documented many-to-many join table pattern did not compile. They are now accepted (#622).
+- **`rapina add resource` migrations include the default `id` column**: without an explicit `id:` field the generated entity had an `id` primary key but the migration did not create it, failing at runtime with `no such column` (#720).
 - **Background jobs documentation**: Document supported database backends and schema mappings, clarify MySQL retry timestamp precision, and include the database driver in CLI installation instructions (#797).
 - **Expired job leases are now reclaimed**: jobs left `running` by a crashed worker were stranded forever because every claim statement selected only `pending` rows. A reaper now runs before each claim: expired leases with retry budget left return to `pending`, counting the crashed run toward `attempts` exactly like a failure, and rows past `max_retries` are marked `failed`. Recovery latency is bounded by `job_timeout + poll_interval`, and the new `reap_indexes` migration indexes the scan. Retry, failure, and completion writes are fenced to `running` rows, so a worker whose lease was reclaimed mid-execution cannot overwrite the job's state afterwards. A job can still be executed twice when `job_timeout` is shorter than the batch's worst case (`batch_size` times the slowest handler), so size the timeout for the batch, not a single job (#793).
 - **Panicking job handlers no longer kill the worker**: a panic used to unwind through the poll loop and stop all job processing. It is now caught, logged at `error` level, and routed through the same retry path (#793).
@@ -173,7 +179,8 @@ Routine dependency-only updates are intentionally omitted unless they change use
 - Standardized error handling with `trace_id`
 - CLI (`rapina new`, `rapina dev`)
 
-[Unreleased]: https://github.com/rapina-rs/rapina/compare/v0.13.1...HEAD
+[Unreleased]: https://github.com/rapina-rs/rapina/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/rapina-rs/rapina/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/rapina-rs/rapina/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/rapina-rs/rapina/compare/v0.12.0...v0.13.0
 [0.12.0]: https://github.com/rapina-rs/rapina/compare/v0.11.0...v0.12.0

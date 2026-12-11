@@ -13,7 +13,7 @@ Add the feature to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-rapina = { version = "0.13.1", features = ["metrics"] }
+rapina = { version = "0.14.0", features = ["metrics"] }
 ```
 
 Enable the endpoint in your application:
