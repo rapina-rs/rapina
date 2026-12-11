@@ -37,19 +37,19 @@ pub(crate) fn relay_macro_impl(
             // First arg is RelayEvent — passed directly, not extracted
             continue;
         }
-        if let FnArg::Typed(pat_type) = arg {
-            if let Pat::Ident(pat_ident) = &*pat_type.pat {
-                let arg_name = &pat_ident.ident;
-                let arg_type = &pat_type.ty;
+        if let FnArg::Typed(pat_type) = arg
+            && let Pat::Ident(pat_ident) = &*pat_type.pat
+        {
+            let arg_name = &pat_ident.ident;
+            let arg_type = &pat_type.ty;
 
-                extractor_extractions.push(quote! {
+            extractor_extractions.push(quote! {
                     let #arg_name = <#arg_type as rapina::extract::FromRequestParts>::from_request_parts(
                         &__rapina_parts, &__rapina_params, &__rapina_state
                     ).await?;
                 });
 
-                call_args.push(quote! { #arg_name });
-            }
+            call_args.push(quote! { #arg_name });
         }
     }
 

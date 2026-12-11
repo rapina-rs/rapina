@@ -66,20 +66,20 @@ pub fn to_llms_txt(title: &str, routes: &[RouteInfo]) -> String {
         w!(out);
         w!(out, "{desc}");
 
-        if let Some(ct) = &route.request_content_type {
-            if let Some(schema) = &route.request_schema {
-                let required = route.request_body_required.unwrap_or(true);
-                w!(
-                    out,
-                    "\nRequest ({}){}:",
-                    ct,
-                    if required { "" } else { " (optional)" }
-                );
-                let pretty = serde_json::to_string_pretty(schema).unwrap_or_default();
-                w!(out, "```json");
-                w!(out, "{pretty}");
-                w!(out, "```");
-            }
+        if let Some(ct) = &route.request_content_type
+            && let Some(schema) = &route.request_schema
+        {
+            let required = route.request_body_required.unwrap_or(true);
+            w!(
+                out,
+                "\nRequest ({}){}:",
+                ct,
+                if required { "" } else { " (optional)" }
+            );
+            let pretty = serde_json::to_string_pretty(schema).unwrap_or_default();
+            w!(out, "```json");
+            w!(out, "{pretty}");
+            w!(out, "```");
         }
 
         if let Some(schema) = &route.response_schema {

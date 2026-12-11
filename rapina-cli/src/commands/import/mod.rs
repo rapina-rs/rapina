@@ -362,10 +362,10 @@ fn filter_and_validate_tables(
         }
 
         // Apply user filter
-        if let Some(filter) = table_filter {
-            if !filter.iter().any(|f| f == &table.name) {
-                continue;
-            }
+        if let Some(filter) = table_filter
+            && !filter.iter().any(|f| f == &table.name)
+        {
+            continue;
         }
 
         // Must have a primary key

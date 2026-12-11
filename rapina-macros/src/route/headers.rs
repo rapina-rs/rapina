@@ -84,24 +84,21 @@ pub(crate) fn detect_header_type(ty: &syn::Type) -> Option<(syn::Type, bool)> {
             3 => segments[0].ident == "rapina" && segments[1].ident == "extract", // `rapina::extract::Header`
             _ => false,
         };
-        if is_rapina_header {
-            if let syn::PathArguments::AngleBracketed(args) = &last.arguments {
-                if let Some(syn::GenericArgument::Type(inner)) = args.args.first() {
-                    return Some((inner.clone(), true));
-                }
-            }
+        if is_rapina_header
+            && let syn::PathArguments::AngleBracketed(args) = &last.arguments
+            && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
+        {
+            return Some((inner.clone(), true));
         }
     }
 
     // Option<Header<T>>
-    if last.ident == "Option" {
-        if let syn::PathArguments::AngleBracketed(args) = &last.arguments {
-            if let Some(syn::GenericArgument::Type(inner)) = args.args.first() {
-                if let Some((inner_t, _)) = detect_header_type(inner) {
-                    return Some((inner_t, false));
-                }
-            }
-        }
+    if last.ident == "Option"
+        && let syn::PathArguments::AngleBracketed(args) = &last.arguments
+        && let Some(syn::GenericArgument::Type(inner)) = args.args.first()
+        && let Some((inner_t, _)) = detect_header_type(inner)
+    {
+        return Some((inner_t, false));
     }
 
     None
