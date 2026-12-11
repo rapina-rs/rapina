@@ -25,6 +25,9 @@ updates:
       # serial_test 4 needs rustc 1.93, above the declared MSRV
       - dependency-name: "serial_test"
         update-types: ["version-update:semver-major"]
+      # notify 9 and notify-debouncer-mini 0.8 need rustc 1.91, above the declared MSRV
+      - dependency-name: "notify-debouncer-mini"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
