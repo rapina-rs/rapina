@@ -471,28 +471,27 @@ fn extract_request_body_name(
     let schema_ref = json_content.schema.as_ref()?;
 
     // If it's a $ref to a named schema, use that name
-    if let ReferenceOr::Reference { reference } = schema_ref {
-        if let Some(name) = ref_schema_name(reference) {
-            let dto_name = to_pascal_case(&to_snake_case(name));
-            // Ensure we have the DTO definition
-            if !dtos.contains_key(&dto_name) {
-                if let Some(schema) = resolve_schema_ref(spec, schema_ref) {
-                    if let Some(dto) = schema_to_dto(spec, &dto_name, schema, false) {
-                        dtos.insert(dto_name.clone(), dto);
-                    }
-                }
-            }
-            return Some(dto_name);
+    if let ReferenceOr::Reference { reference } = schema_ref
+        && let Some(name) = ref_schema_name(reference)
+    {
+        let dto_name = to_pascal_case(&to_snake_case(name));
+        // Ensure we have the DTO definition
+        if !dtos.contains_key(&dto_name)
+            && let Some(schema) = resolve_schema_ref(spec, schema_ref)
+            && let Some(dto) = schema_to_dto(spec, &dto_name, schema, false)
+        {
+            dtos.insert(dto_name.clone(), dto);
         }
+        return Some(dto_name);
     }
 
     // Inline schema — generate a name from the handler
     let dto_name = format!("{}Request", to_pascal_case(handler_name));
-    if let Some(schema) = resolve_schema_ref(spec, schema_ref) {
-        if let Some(dto) = schema_to_dto(spec, &dto_name, schema, false) {
-            dtos.insert(dto_name.clone(), dto);
-            return Some(dto_name);
-        }
+    if let Some(schema) = resolve_schema_ref(spec, schema_ref)
+        && let Some(dto) = schema_to_dto(spec, &dto_name, schema, false)
+    {
+        dtos.insert(dto_name.clone(), dto);
+        return Some(dto_name);
     }
     None
 }
@@ -520,36 +519,34 @@ fn extract_response_body_name(
     let schema_ref = json_content.schema.as_ref()?;
 
     // Check if it's an array response
-    if let ReferenceOr::Item(schema) = schema_ref {
-        if let SchemaKind::Type(Type::Array(arr)) = &schema.schema_kind {
-            if let Some(ref items) = arr.items {
-                let unboxed = unbox_schema_ref(items);
-                let inner = map_openapi_type(spec, &unboxed);
-                return Some(format!("Vec<{}>", inner));
-            }
-        }
+    if let ReferenceOr::Item(schema) = schema_ref
+        && let SchemaKind::Type(Type::Array(arr)) = &schema.schema_kind
+        && let Some(ref items) = arr.items
+    {
+        let unboxed = unbox_schema_ref(items);
+        let inner = map_openapi_type(spec, &unboxed);
+        return Some(format!("Vec<{}>", inner));
     }
 
-    if let ReferenceOr::Reference { reference } = schema_ref {
-        if let Some(name) = ref_schema_name(reference) {
-            let dto_name = to_pascal_case(&to_snake_case(name));
-            if !dtos.contains_key(&dto_name) {
-                if let Some(schema) = resolve_schema_ref(spec, schema_ref) {
-                    if let Some(dto) = schema_to_dto(spec, &dto_name, schema, true) {
-                        dtos.insert(dto_name.clone(), dto);
-                    }
-                }
-            }
-            return Some(dto_name);
+    if let ReferenceOr::Reference { reference } = schema_ref
+        && let Some(name) = ref_schema_name(reference)
+    {
+        let dto_name = to_pascal_case(&to_snake_case(name));
+        if !dtos.contains_key(&dto_name)
+            && let Some(schema) = resolve_schema_ref(spec, schema_ref)
+            && let Some(dto) = schema_to_dto(spec, &dto_name, schema, true)
+        {
+            dtos.insert(dto_name.clone(), dto);
         }
+        return Some(dto_name);
     }
 
     let dto_name = format!("{}Response", to_pascal_case(handler_name));
-    if let Some(schema) = resolve_schema_ref(spec, schema_ref) {
-        if let Some(dto) = schema_to_dto(spec, &dto_name, schema, true) {
-            dtos.insert(dto_name.clone(), dto);
-            return Some(dto_name);
-        }
+    if let Some(schema) = resolve_schema_ref(spec, schema_ref)
+        && let Some(dto) = schema_to_dto(spec, &dto_name, schema, true)
+    {
+        dtos.insert(dto_name.clone(), dto);
+        return Some(dto_name);
     }
     None
 }

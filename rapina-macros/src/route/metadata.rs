@@ -33,10 +33,10 @@ pub(crate) fn extract_request_body_meta(
     inputs: &syn::punctuated::Punctuated<syn::FnArg, syn::Token![,]>,
 ) -> Option<RequestBodyMeta> {
     for arg in inputs.iter() {
-        if let syn::FnArg::Typed(pat_type) = arg {
-            if let Some(meta) = extract_body_inner_type(&pat_type.ty) {
-                return Some(meta);
-            }
+        if let syn::FnArg::Typed(pat_type) = arg
+            && let Some(meta) = extract_body_inner_type(&pat_type.ty)
+        {
+            return Some(meta);
         }
     }
     None
@@ -88,11 +88,10 @@ fn extract_body_inner_type(ty: &syn::Type) -> Option<RequestBodyMeta> {
         if last_segment.ident == "Option"
             && let syn::PathArguments::AngleBracketed(args) = &last_segment.arguments
             && let Some(syn::GenericArgument::Type(inner_extractor)) = args.args.first()
+            && let Some(mut meta) = extract_body_inner_type(inner_extractor)
         {
-            if let Some(mut meta) = extract_body_inner_type(inner_extractor) {
-                meta.required = false;
-                return Some(meta);
-            }
+            meta.required = false;
+            return Some(meta);
         }
     }
     None
@@ -104,17 +103,16 @@ pub(crate) fn extract_doc_description(attrs: &[syn::Attribute]) -> Option<String
         if !attr.path().is_ident("doc") {
             continue;
         }
-        if let syn::Meta::NameValue(nv) = &attr.meta {
-            if let syn::Expr::Lit(syn::ExprLit {
+        if let syn::Meta::NameValue(nv) = &attr.meta
+            && let syn::Expr::Lit(syn::ExprLit {
                 lit: syn::Lit::Str(s),
                 ..
             }) = &nv.value
-            {
-                let line = s.value();
-                let trimmed = line.trim();
-                if !trimmed.is_empty() {
-                    return Some(trimmed.to_string());
-                }
+        {
+            let line = s.value();
+            let trimmed = line.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
             }
         }
     }
