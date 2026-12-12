@@ -315,10 +315,10 @@ where
         DbBackend::Postgres => backend::Postgres::build_insert_stmt(req, trace_id, id),
         DbBackend::MySql => backend::Mysql::build_insert_stmt(req, trace_id, id),
         DbBackend::Sqlite => backend::Sqlite::build_insert_stmt(req, trace_id, id),
-        _ => {
+        other => {
             return Err(crate::error::Error::internal(format!(
-                "database backend {} not supported",
-                conn.get_database_backend().as_str()
+                "failed to enqueue job: {}",
+                backend::unsupported(other)
             )));
         }
     };

@@ -19,6 +19,17 @@ use crate::jobs::worker::ResolvedQueueConfig;
 pub(crate) const LEASE_EXPIRED_ERROR: &str =
     "job lease expired before completion (worker crashed or job_timeout exceeded)";
 
+/// Error for a backend SeaORM may add later but the jobs queue has no SQL for.
+///
+/// `DbBackend` is `#[non_exhaustive]`, so every dispatch on it needs a
+/// fallback arm, and they all fail the same way through this.
+pub(crate) fn unsupported(backend: DbBackend) -> DbErr {
+    DbErr::BackendNotSupported {
+        db: backend.as_str(),
+        ctx: "rapina jobs support only Postgres, MySQL and SQLite",
+    }
+}
+
 pub struct Postgres;
 
 impl Postgres {
@@ -100,8 +111,8 @@ impl Postgres {
     }
 
     pub async fn reap_expired(db: &DatabaseConnection, queue: &str) -> Result<(u64, u64), DbErr> {
-        let fail = db.execute(Self::build_fail_expired_stmt(queue)).await?;
-        let reclaim = db.execute(Self::build_reclaim_stmt(queue)).await?;
+        let fail = db.execute_raw(Self::build_fail_expired_stmt(queue)).await?;
+        let reclaim = db.execute_raw(Self::build_reclaim_stmt(queue)).await?;
         Ok((fail.rows_affected(), reclaim.rows_affected()))
     }
 
@@ -131,8 +142,8 @@ impl Postgres {
             DbBackend::Postgres,
             &sql,
             [
-                Value::String(Some(Box::new(LEASE_EXPIRED_ERROR.to_owned()))),
-                Value::String(Some(Box::new(queue.to_owned()))),
+                Value::String(Some(LEASE_EXPIRED_ERROR.to_owned())),
+                Value::String(Some(queue.to_owned())),
             ],
         )
     }
@@ -164,8 +175,8 @@ impl Postgres {
             DbBackend::Postgres,
             &sql,
             [
-                Value::String(Some(Box::new(LEASE_EXPIRED_ERROR.to_owned()))),
-                Value::String(Some(Box::new(queue.to_owned()))),
+                Value::String(Some(LEASE_EXPIRED_ERROR.to_owned())),
+                Value::String(Some(queue.to_owned())),
             ],
         )
     }
@@ -384,8 +395,8 @@ impl Mysql {
     }
 
     pub async fn reap_expired(db: &DatabaseConnection, queue: &str) -> Result<(u64, u64), DbErr> {
-        let fail = db.execute(Self::build_fail_expired_stmt(queue)).await?;
-        let reclaim = db.execute(Self::build_reclaim_stmt(queue)).await?;
+        let fail = db.execute_raw(Self::build_fail_expired_stmt(queue)).await?;
+        let reclaim = db.execute_raw(Self::build_reclaim_stmt(queue)).await?;
         Ok((fail.rows_affected(), reclaim.rows_affected()))
     }
 
@@ -415,8 +426,8 @@ impl Mysql {
             DbBackend::MySql,
             &sql,
             [
-                Value::String(Some(Box::new(LEASE_EXPIRED_ERROR.to_owned()))),
-                Value::String(Some(Box::new(queue.to_owned()))),
+                Value::String(Some(LEASE_EXPIRED_ERROR.to_owned())),
+                Value::String(Some(queue.to_owned())),
             ],
         )
     }
@@ -448,8 +459,8 @@ impl Mysql {
             DbBackend::MySql,
             &sql,
             [
-                Value::String(Some(Box::new(LEASE_EXPIRED_ERROR.to_owned()))),
-                Value::String(Some(Box::new(queue.to_owned()))),
+                Value::String(Some(LEASE_EXPIRED_ERROR.to_owned())),
+                Value::String(Some(queue.to_owned())),
             ],
         )
     }
@@ -610,8 +621,8 @@ impl Sqlite {
     }
 
     pub async fn reap_expired(db: &DatabaseConnection, queue: &str) -> Result<(u64, u64), DbErr> {
-        let fail = db.execute(Self::build_fail_expired_stmt(queue)).await?;
-        let reclaim = db.execute(Self::build_reclaim_stmt(queue)).await?;
+        let fail = db.execute_raw(Self::build_fail_expired_stmt(queue)).await?;
+        let reclaim = db.execute_raw(Self::build_reclaim_stmt(queue)).await?;
         Ok((fail.rows_affected(), reclaim.rows_affected()))
     }
 
@@ -643,8 +654,8 @@ impl Sqlite {
             DbBackend::Sqlite,
             &sql,
             [
-                Value::String(Some(Box::new(LEASE_EXPIRED_ERROR.to_owned()))),
-                Value::String(Some(Box::new(queue.to_owned()))),
+                Value::String(Some(LEASE_EXPIRED_ERROR.to_owned())),
+                Value::String(Some(queue.to_owned())),
             ],
         )
     }
@@ -676,8 +687,8 @@ impl Sqlite {
             DbBackend::Sqlite,
             &sql,
             [
-                Value::String(Some(Box::new(LEASE_EXPIRED_ERROR.to_owned()))),
-                Value::String(Some(Box::new(queue.to_owned()))),
+                Value::String(Some(LEASE_EXPIRED_ERROR.to_owned())),
+                Value::String(Some(queue.to_owned())),
             ],
         )
     }

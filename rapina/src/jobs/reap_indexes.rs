@@ -19,6 +19,7 @@
 //! ```
 
 use crate::jobs::RapinaJobs;
+use crate::jobs::backend::unsupported;
 use crate::migration::prelude::*;
 
 /// Migration that indexes the reaper's scan predicate.
@@ -67,6 +68,7 @@ impl MigrationTrait for Migration {
                 db.execute_unprepared(&sql).await?;
             }
             sea_orm::DbBackend::Sqlite => {}
+            other => return Err(unsupported(other)),
         }
 
         Ok(())
@@ -90,6 +92,7 @@ impl MigrationTrait for Migration {
             sea_orm::DbBackend::Sqlite => {
                 // no index was created in `up`
             }
+            other => return Err(unsupported(other)),
         }
 
         Ok(())

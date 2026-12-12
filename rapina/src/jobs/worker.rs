@@ -42,11 +42,11 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::FutureExt as _;
-use sea_orm::{ConnectionTrait, DatabaseConnection};
+use sea_orm::DatabaseConnection;
 use tracing::Instrument;
 
 use crate::error::panic_payload_message;
-use crate::jobs::backend::{Mysql, Postgres, Sqlite};
+use crate::jobs::backend::{Mysql, Postgres, Sqlite, unsupported};
 use crate::jobs::retry::{apply_failure, apply_success};
 use crate::jobs::{JobDescriptor, JobRow, RetryPolicy};
 use crate::state::AppState;
@@ -640,7 +640,7 @@ async fn claim_batch(
         sea_orm::DbBackend::Postgres => Postgres::claim_batch(db, config).await,
         sea_orm::DbBackend::MySql => Mysql::claim_batch(db, config).await,
         sea_orm::DbBackend::Sqlite => Sqlite::claim_batch(db, config).await,
-        _ => unreachable!("unsupported database backend"),
+        other => Err(unsupported(other)),
     }
 }
 
@@ -657,6 +657,7 @@ async fn reap_expired(db: &DatabaseConnection, queue: &str) -> Result<(u64, u64)
         sea_orm::DbBackend::Postgres => Postgres::reap_expired(db, queue).await,
         sea_orm::DbBackend::MySql => Mysql::reap_expired(db, queue).await,
         sea_orm::DbBackend::Sqlite => Sqlite::reap_expired(db, queue).await,
+        other => Err(unsupported(other)),
     }
 }
 
@@ -930,7 +931,7 @@ mod sqlite_tests {
             None,
             id,
         );
-        db.execute(stmt).await.unwrap();
+        db.execute_raw(stmt).await.unwrap();
         id
     }
 
@@ -942,9 +943,13 @@ mod sqlite_tests {
                 RapinaJobs::table_name(),
                 RapinaJobs::id()
             ),
-            [sea_orm::Value::String(Some(Box::new(id.to_string())))],
+            [sea_orm::Value::String(Some(id.to_string()))],
         );
-        let row = db.query_one(stmt).await.unwrap().expect("job row missing");
+        let row = db
+            .query_one_raw(stmt)
+            .await
+            .unwrap()
+            .expect("job row missing");
         JobRow::from_query_result(&row, "").unwrap()
     }
 
