@@ -474,8 +474,8 @@ fn main() {
                 {
                     let _ = failed;
                     eprintln!(
-                        "{} The jobs list command requires a database feature. \
-                             Reinstall with: cargo install rapina-cli --features jobs-postgres",
+                        "{} The jobs list command requires the jobs feature and a database driver. \
+                             For PostgreSQL, reinstall with: cargo install rapina-cli --features jobs,sea-orm/sqlx-postgres",
                         "Error:".red().bold()
                     );
                     std::process::exit(1);
@@ -583,7 +583,7 @@ fn main() {
     }
 }
 
-const JUCA_BANNER: &str = include_str!("../../juca.txt");
+const JUCA_BANNER: &str = include_str!("../juca.txt");
 
 fn print_banner() {
     println!();

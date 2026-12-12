@@ -3,6 +3,7 @@
 use crate::auth::{AuthConfig, AuthMiddleware, PublicRoutes};
 #[cfg(feature = "cron-scheduler")]
 use crate::cron_scheduler::CronScheduler;
+use crate::error::panic_payload_message;
 use crate::health::{HealthRegistry, health_check, liveness_check, readiness_check};
 use crate::introspection::{
     LlmsRegistry, RouteRegistry, list_routes, llms_txt_handler, to_llms_txt,
@@ -21,8 +22,9 @@ use crate::openapi::{OpenApiRegistry, build_openapi_spec, openapi_spec};
 #[cfg(feature = "jwks")]
 use crate::prelude::JwksClient;
 use crate::router::Router;
-use crate::server::{ShutdownHook, serve};
+use crate::server::{ShutdownHook, StartupHook, StartupHookError, serve};
 use crate::state::AppState;
+use futures_util::FutureExt;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -88,9 +90,14 @@ pub struct Rapina {
     pub(crate) shutdown_timeout: Duration,
     /// Hooks to run during graceful shutdown
     pub(crate) shutdown_hooks: Vec<ShutdownHook>,
+    /// Hooks to run once before the server starts accepting traffic
+    pub(crate) startup_hooks: Vec<StartupHook>,
     /// Relay configuration (if enabled)
     #[cfg(feature = "websocket")]
     pub(crate) relay_config: Option<crate::relay::RelayConfig>,
+    /// Redis relay backend override (if enabled)
+    #[cfg(feature = "relay-redis")]
+    pub(crate) relay_redis_backend: Option<Box<dyn crate::relay::RelayBackend>>,
     /// Whether to use RFC 7807 Problem Details for error responses (default: false)
     pub(crate) rfc7807_errors: bool,
     /// Custom base URI for RFC 7807 `type` field (default: "about:blank")
@@ -123,6 +130,26 @@ pub(crate) fn resolve_listen_addr(addr: &str) -> SocketAddr {
     }
 }
 
+/// A failed startup hook, kept as an error source so callers can recover the
+/// original error with `io::Error::get_ref` and `Error::source`.
+#[derive(Debug)]
+struct StartupHookFailure {
+    position: usize,
+    source: StartupHookError,
+}
+
+impl std::fmt::Display for StartupHookFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "startup hook {} failed: {}", self.position, self.source)
+    }
+}
+
+impl std::error::Error for StartupHookFailure {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        Some(&*self.source)
+    }
+}
+
 impl Rapina {
     /// Creates a new Rapina application builder.
     ///
@@ -148,8 +175,11 @@ impl Rapina {
             auto_discover: false,
             shutdown_timeout: Duration::from_secs(30),
             shutdown_hooks: Vec::new(),
+            startup_hooks: Vec::new(),
             #[cfg(feature = "websocket")]
             relay_config: None,
+            #[cfg(feature = "relay-redis")]
+            relay_redis_backend: None,
             rfc7807_errors: false,
             rfc7807_base_uri: "about:blank".to_string(),
             #[cfg(feature = "database")]
@@ -375,6 +405,47 @@ impl Rapina {
         self
     }
 
+    /// Enables the Relay system with a Redis-backed cross-node backend.
+    ///
+    /// Relay messages are delivered through Redis pub/sub, so nodes connected
+    /// to the same Redis instance can publish to each other's WebSocket
+    /// subscribers. Presence remains per-node: the relay `PresenceMap` is not
+    /// shared across nodes by this implementation.
+    ///
+    /// # Errors
+    ///
+    /// Returns a [`std::io::Error`] if connecting to Redis fails.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use rapina::prelude::*;
+    /// use rapina::relay::RelayConfig;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> std::io::Result<()> {
+    ///     Rapina::new()
+    ///         .with_relay_redis(RelayConfig::default(), "redis://127.0.0.1:6379")
+    ///         .await?
+    ///         .discover()
+    ///         .listen("127.0.0.1:3000")
+    ///         .await
+    /// }
+    /// ```
+    #[cfg(feature = "relay-redis")]
+    pub async fn with_relay_redis(
+        mut self,
+        config: crate::relay::RelayConfig,
+        redis_url: &str,
+    ) -> Result<Self, std::io::Error> {
+        let backend = crate::relay::RedisRelayBackend::connect(redis_url)
+            .await
+            .map_err(|e| std::io::Error::other(format!("relay redis connect error: {e}")))?;
+        self.relay_config = Some(config);
+        self.relay_redis_backend = Some(Box::new(backend));
+        Ok(self)
+    }
+
     /// Enables JWT authentication with the given configuration.
     ///
     /// When enabled, all routes require a valid `Authorization: Bearer <token>` header
@@ -399,7 +470,9 @@ impl Rapina {
     /// Registers a route as public (no authentication required).
     ///
     /// Use this for routes that should be accessible without a JWT token.
-    /// Routes starting with `/__rapina` are automatically public.
+    /// `path` must be the exact route pattern, including parameter names
+    /// (e.g. `/users/:id`), and `prepare()` panics when no registered route
+    /// matches. The `/__rapina` introspection routes are automatically public.
     ///
     /// # Example
     ///
@@ -416,25 +489,35 @@ impl Rapina {
         self
     }
 
-    /// Enables the in-process background job worker with the given configuration.
+    /// Enables the in-process background job workers with the given configuration.
     ///
-    /// The worker spawns alongside the HTTP server during [`listen`](Self::listen)
-    /// and polls `rapina_jobs` on the configured interval. It shuts down
-    /// gracefully when the server receives SIGINT or SIGTERM, finishing the
-    /// current job batch before exiting.
+    /// One worker spawns per subscribed queue during [`listen`](Self::listen),
+    /// each polling `rapina_jobs` for its own queue on its own interval. They
+    /// share the application state and database pool, and shut down gracefully
+    /// when the server receives SIGINT or SIGTERM, finishing the current job
+    /// batch before exiting.
     ///
     /// Requires [`with_database`](Self::with_database) to be called first —
-    /// the worker uses the same `DatabaseConnection` stored in `AppState`.
+    /// the workers use the same `DatabaseConnection` stored in `AppState`.
     ///
     /// # Example
     ///
     /// ```rust,ignore
-    /// use rapina::jobs::JobConfig;
+    /// use rapina::jobs::{JobConfig, QueueConfig};
     /// use std::time::Duration;
     ///
     /// Rapina::new()
     ///     .with_database(db_config).await?
-    ///     .jobs(JobConfig::default().queues(["default", "emails"]))
+    ///     .jobs(
+    ///         JobConfig::default()
+    ///             .batch_size(20)
+    ///             .queues(["default", "emails"])
+    ///             // `browser` claims one job at a time with a longer lease;
+    ///             // the other two keep the global settings.
+    ///             .queue_configs([QueueConfig::new("browser")
+    ///                 .batch_size(1)
+    ///                 .job_timeout(Duration::from_secs(300))]),
+    ///     )
     ///     .listen("127.0.0.1:3000")
     ///     .await
     /// ```
@@ -594,6 +677,44 @@ impl Rapina {
         self
     }
 
+    /// Runs the registered startup hooks in order, stopping at the first failure.
+    async fn run_startup_hooks(&mut self) -> std::io::Result<()> {
+        let hooks = std::mem::take(&mut self.startup_hooks);
+        if hooks.is_empty() {
+            return Ok(());
+        }
+
+        tracing::info!("Running {} startup hook(s)", hooks.len());
+        for (index, hook) in hooks.into_iter().enumerate() {
+            let position = index + 1;
+            tracing::debug!("startup hook {} starting", position);
+            // User code only runs once the future is polled, so a single
+            // catch_unwind covers both a panic before the first await and one
+            // mid-poll.
+            match std::panic::AssertUnwindSafe(hook()).catch_unwind().await {
+                Ok(Ok(())) => tracing::debug!("startup hook {} finished", position),
+                Ok(Err(error)) => {
+                    tracing::error!("startup hook {} failed: {}", position, error);
+                    return Err(std::io::Error::other(StartupHookFailure {
+                        position,
+                        source: error,
+                    }));
+                }
+                Err(payload) => {
+                    let message = panic_payload_message(&*payload);
+                    tracing::error!("startup hook {} panicked: {}", position, message);
+                    return Err(std::io::Error::other(format!(
+                        "startup hook {} panicked: {}",
+                        position, message
+                    )));
+                }
+            }
+        }
+
+        tracing::info!("Startup hooks completed");
+        Ok(())
+    }
+
     /// Warms up the JWKS cache immediately without waiting for the next cronjob tick
     #[cfg(feature = "jwks")]
     async fn warmup_jwks_cache(&self) -> () {
@@ -721,6 +842,55 @@ impl Rapina {
         Fut: Future<Output = ()> + Send + 'static,
     {
         self.shutdown_hooks.push(Box::new(move || Box::pin(hook())));
+        self
+    }
+
+    /// Registers an async hook to run once before the server accepts traffic.
+    ///
+    /// Hooks run after `prepare()` has applied deferred setup and before
+    /// [`listen`](Self::listen) binds the listener, so a warm-up failure
+    /// aborts startup instead of surfacing on the first request. Multiple hooks
+    /// run sequentially in registration order, each exactly once per `listen`
+    /// call.
+    ///
+    /// The first hook that returns an error or panics stops startup: the
+    /// remaining hooks do not run and `listen` returns the failure as an
+    /// [`std::io::Error`]. Panics are caught rather than unwinding out of the
+    /// server (under `panic = "abort"` the process still aborts).
+    ///
+    /// A hook must produce `Box<dyn std::error::Error + Send + Sync>`, so an
+    /// `async fn` returning its own error type is wrapped, e.g.
+    /// `.on_startup(|| async { warm_cache().await?; Ok(()) })`.
+    ///
+    /// Note: [`TestClient`](crate::testing::TestClient) does not run startup
+    /// hooks; they are part of the real server lifecycle only.
+    ///
+    /// # Example
+    ///
+    /// ```rust,no_run
+    /// use rapina::prelude::*;
+    ///
+    /// #[tokio::main]
+    /// async fn main() -> std::io::Result<()> {
+    ///     Rapina::new()
+    ///         .on_startup(|| async {
+    ///             tracing::info!("warming cache");
+    ///             Ok(())
+    ///         })
+    ///         .listen("127.0.0.1:3000")
+    ///         .await
+    /// }
+    /// ```
+    pub fn on_startup<F, Fut>(mut self, hook: F) -> Self
+    where
+        F: FnOnce() -> Fut + Send + 'static,
+        Fut: Future<Output = Result<(), Box<dyn std::error::Error + Send + Sync>>> + Send + 'static,
+    {
+        // The hook is invoked inside the async block so it only runs when the
+        // future is polled, which keeps a panic before the first await inside
+        // `run_startup_hooks`' catch_unwind.
+        self.startup_hooks
+            .push(Box::new(move || Box::pin(async move { hook().await })));
         self
     }
 
@@ -926,7 +1096,9 @@ impl Rapina {
     /// Applies all deferred setup (auth middleware, introspection, metrics, openapi).
     ///
     /// Both [`listen`](Self::listen) and [`TestClient::new`](crate::testing::TestClient::new)
-    /// call this so the app behaves identically in tests and production.
+    /// call this, so deferred setup is identical in tests and production. Lifecycle
+    /// hooks are the exception: [`TestClient`](crate::testing::TestClient) does not
+    /// run [`on_startup`](Self::on_startup) or [`on_shutdown`](Self::on_shutdown).
     pub(crate) fn prepare(mut self) -> Self {
         self.state = self.state.with(crate::error::ErrorConfig {
             use_rfc7807: self.rfc7807_errors,
@@ -945,16 +1117,11 @@ impl Rapina {
         if self.auto_discover {
             let manual_count = self.router.routes.len();
 
-            let public_names: std::collections::HashSet<&str> =
-                inventory::iter::<crate::discovery::PublicMarker>
-                    .into_iter()
-                    .map(|m| m.handler_name)
-                    .collect();
-
             let mut discovered_public = 0usize;
             for descriptor in inventory::iter::<crate::discovery::RouteDescriptor> {
                 self.router = (descriptor.register)(self.router);
-                if descriptor.is_public || public_names.contains(descriptor.handler_name) {
+                if descriptor.is_public {
+                    tracing::info!("public route: {} {}", descriptor.method, descriptor.path);
                     self.public_routes.add(descriptor.method, descriptor.path);
                     discovered_public += 1;
                 }
@@ -972,7 +1139,16 @@ impl Rapina {
         #[cfg(feature = "websocket")]
         if let Some(config) = self.relay_config.take() {
             let path = config.path.clone();
-            let backend = Box::new(crate::relay::InMemoryBackend::new(config.topic_capacity));
+            #[cfg(feature = "relay-redis")]
+            let redis_backend = self.relay_redis_backend.take();
+            #[cfg(feature = "relay-redis")]
+            let backend: Box<dyn crate::relay::RelayBackend> = match redis_backend {
+                Some(backend) => backend,
+                None => Box::new(crate::relay::InMemoryBackend::new(config.topic_capacity)),
+            };
+            #[cfg(not(feature = "relay-redis"))]
+            let backend: Box<dyn crate::relay::RelayBackend> =
+                Box::new(crate::relay::InMemoryBackend::new(config.topic_capacity));
 
             // Collect channel handlers from inventory, sorted by specificity:
             // exact matches first, then prefix matches ordered by match_prefix
@@ -997,6 +1173,7 @@ impl Rapina {
         }
 
         // Add auth middleware if configured
+        let auth_enabled = self.auth_config.is_some();
         if let Some(auth_config) = self.auth_config.take() {
             let auth_middleware =
                 AuthMiddleware::with_public_routes(auth_config, self.public_routes.clone());
@@ -1088,6 +1265,39 @@ impl Rapina {
                     .get_named("/__rapina/openapi.json", "openapi_spec", openapi_spec);
         }
 
+        // is_public() matches patterns exactly, so a typo'd entry would
+        // silently keep the route protected instead of failing loudly here.
+        if auth_enabled {
+            let unknown: Vec<String> = self
+                .public_routes
+                .iter()
+                .filter(|(method, path)| {
+                    !self
+                        .router
+                        .routes
+                        .iter()
+                        .any(|(m, r)| m.as_str() == *method && r.pattern == *path)
+                })
+                .map(|(method, path)| {
+                    let routes = &self.router.routes;
+                    let hint = routes
+                        .iter()
+                        .find(|(_, r)| r.pattern == path)
+                        .or_else(|| routes.iter().find(|(_, r)| same_shape(&r.pattern, path)))
+                        .map(|(m, r)| format!(r#", did you mean "{} {}""#, m.as_str(), r.pattern))
+                        .unwrap_or_default();
+                    format!(r#"public_route("{method}", "{path}"){hint}"#)
+                })
+                .collect();
+            if !unknown.is_empty() {
+                panic!(
+                    "public_route() matched no registered route: {}. The method is matched \
+                     case-sensitively in uppercase and the path must equal the route pattern exactly",
+                    unknown.join("; ")
+                );
+            }
+        }
+
         // Sort routes so static segments take priority over parameterized ones.
         // This prevents `/users/:id` from shadowing `/users/current`.
         self.router.sort_routes();
@@ -1147,7 +1357,13 @@ impl Rapina {
         #[cfg(not(feature = "otel"))]
         let _ = crate::observability::init_subscriber(tracing_config, None);
 
-        let app = self.prepare();
+        let mut app = self.prepare();
+
+        // Fail fast: run startup hooks once, after deferred setup and before the
+        // listener is bound or any job worker, cron scheduler, or JWKS warmup is
+        // started. (The tracing subscriber is installed above, so hook logs and
+        // panics are captured.)
+        app.run_startup_hooks().await?;
 
         // Flush exported spans during graceful shutdown so in-flight traces are
         // not dropped. The hook runs after connections drain.
@@ -1172,8 +1388,10 @@ impl Rapina {
         #[cfg(feature = "database")]
         if let Some(config) = app.jobs_config.clone() {
             let state = std::sync::Arc::new(app.state.clone());
-            let worker = crate::jobs::worker::Worker::new(state, config);
-            tokio::spawn(worker.run());
+            for queue in config.resolved_queues() {
+                let worker = crate::jobs::worker::Worker::new(state.clone(), queue);
+                tokio::spawn(worker.run());
+            }
         }
 
         #[cfg(feature = "jwks")]
@@ -1203,6 +1421,13 @@ impl Default for Rapina {
     fn default() -> Self {
         Self::new()
     }
+}
+
+fn same_shape(a: &str, b: &str) -> bool {
+    a.split('/').count() == b.split('/').count()
+        && a.split('/')
+            .zip(b.split('/'))
+            .all(|(x, y)| x.starts_with(':') || x == y)
 }
 
 #[cfg(test)]
@@ -1644,5 +1869,15 @@ mod tests {
     fn test_rapina_cron_broken_cronjob_panics() {
         let broken_schedule = "";
         Rapina::new().cron(broken_schedule, || async { Ok::<(), Error>(()) });
+    }
+
+    // ── startup hooks ────────────────────────────────────────────────────────
+
+    #[tokio::test]
+    async fn test_run_startup_hooks_empty_is_ok() {
+        // Backward compatibility: an app that never registers a hook must keep
+        // starting exactly as before, with the runner doing nothing.
+        let mut app = Rapina::new();
+        assert!(app.run_startup_hooks().await.is_ok());
     }
 }

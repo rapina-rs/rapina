@@ -1,20 +1,21 @@
 //! Background jobs support for Rapina applications.
 //!
-//! This module provides the full background jobs system: a migration to create
-//! the `rapina_jobs` table, an in-process worker that polls and dispatches jobs,
-//! and the core types used by the `#[job]` macro.
+//! This module provides the full background jobs system: the migrations for
+//! the `rapina_jobs` table and its reaper index, an in-process worker that
+//! polls and dispatches jobs, and the core types used by the `#[job]` macro.
 //!
 //! **Note:** Supports PostgreSQL, MySQL 8.0+, and SQLite 3.35+.
 //!
 //! # Setup
 //!
-//! Add the framework migration to your project's migration list:
+//! Add the framework migrations to your project's migration list:
 //!
 //! ```rust,ignore
-//! use rapina::jobs::create_rapina_jobs;
+//! use rapina::jobs::{create_rapina_jobs, reap_indexes};
 //!
 //! rapina::migrations! {
 //!     create_rapina_jobs,
+//!     reap_indexes,
 //!     m20260315_000001_create_users,
 //! }
 //! ```
@@ -52,9 +53,10 @@
 //!
 //! # Starting the Worker
 //!
-//! Call `.jobs()` on the application builder before `.listen()`. The worker
-//! spawns in-process alongside the HTTP server and shuts down gracefully on
-//! SIGINT/SIGTERM — it finishes its current batch before stopping.
+//! Call `.jobs()` on the application builder before `.listen()`. One worker
+//! spawns per subscribed queue, in-process alongside the HTTP server, and each
+//! shuts down gracefully on SIGINT/SIGTERM — finishing its current batch before
+//! stopping.
 //!
 //! ```rust,ignore
 //! use rapina::jobs::JobConfig;
@@ -64,6 +66,25 @@
 //!     .jobs(JobConfig::default().queues(["default", "emails"]))
 //!     .listen("127.0.0.1:3000")
 //!     .await
+//! ```
+//!
+//! Every queue uses the global [`JobConfig`] settings. To give one queue its own
+//! pacing, register a [`QueueConfig`] — unset fields inherit the global value,
+//! and each worker claims and reaps only its own queue:
+//!
+//! ```rust,ignore
+//! use rapina::jobs::{JobConfig, QueueConfig};
+//! use std::time::Duration;
+//!
+//! // `browser` runs one job at a time with a five-minute lease;
+//! // every other queue keeps the global pacing.
+//! .jobs(
+//!     JobConfig::default()
+//!         .batch_size(20)
+//!         .queue_configs([QueueConfig::new("browser")
+//!             .batch_size(1)
+//!             .job_timeout(Duration::from_secs(300))]),
+//! )
 //! ```
 //!
 //! # Job Lifecycle
@@ -79,6 +100,12 @@
 //! failure [`apply_failure`](retry::apply_failure) either reschedules as
 //! `pending` with exponential backoff or permanently marks the job `failed`
 //! once `max_retries` is exhausted.
+//!
+//! Jobs left `running` by a dead worker are recovered on the poll cycle
+//! after their `locked_until` expires: they return to `pending` (or
+//! `failed` past the retry budget), with the crashed run counted toward
+//! `attempts` like any other failure. A handler panic is handled the same
+//! way and does not stop the worker.
 //!
 //! # DI Limitations
 //!
@@ -96,13 +123,14 @@
 pub(crate) mod backend;
 pub mod create_rapina_jobs;
 mod model;
+pub mod reap_indexes;
 pub(crate) mod retry;
 pub(crate) mod worker;
 
 pub(crate) use create_rapina_jobs::RapinaJobs;
 pub use model::{JobRow, JobStatus};
 pub use retry::RetryPolicy;
-pub use worker::JobConfig;
+pub use worker::{JobConfig, QueueConfig, run_worker};
 
 use std::future::Future;
 use std::pin::Pin;
@@ -111,6 +139,7 @@ use std::sync::Arc;
 use sea_orm::{ConnectionTrait, DatabaseConnection, DbBackend};
 use uuid::Uuid;
 
+use crate::extract::FromRequestParts;
 use crate::state::AppState;
 
 /// Unique identifier for an enqueued background job.
@@ -243,6 +272,32 @@ impl Jobs {
         C: ConnectionTrait,
     {
         insert_job(conn, req.into(), self.trace_id.as_deref()).await
+    }
+}
+
+impl FromRequestParts for Jobs {
+    async fn from_request_parts(
+        parts: &http::request::Parts,
+        _params: &crate::extract::PathParams,
+        state: &Arc<AppState>,
+    ) -> Result<Self, crate::error::Error> {
+        use sea_orm::DatabaseConnection;
+
+        let pool = state
+            .get::<DatabaseConnection>()
+            .ok_or_else(|| {
+                crate::error::Error::internal(
+                    "Database connection not configured. Did you forget to call .with_database()?",
+                )
+            })?
+            .clone();
+
+        let trace_id = parts
+            .extensions
+            .get::<crate::context::RequestContext>()
+            .map(|ctx| ctx.trace_id().to_owned());
+
+        Ok(Jobs::new(pool, trace_id))
     }
 }
 
@@ -399,5 +454,18 @@ mod tests {
         let stmt = backend::Postgres::build_retry_stmt(Uuid::new_v4(), "err", 0.5);
         let vals = stmt.values.as_ref().unwrap();
         assert!(matches!(&vals.0[2], sea_orm::Value::String(Some(_))));
+    }
+
+    #[tokio::test]
+    async fn jobs_extractor_missing_db_returns_500() {
+        let (parts, _) = crate::test::TestRequest::get("/").into_parts();
+        let result = Jobs::from_request_parts(
+            &parts,
+            &crate::test::empty_params(),
+            &crate::test::empty_state(),
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(result.unwrap_err().status(), 500);
     }
 }

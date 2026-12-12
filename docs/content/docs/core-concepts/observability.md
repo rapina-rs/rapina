@@ -52,7 +52,7 @@ Enable the `otel` feature flag:
 
 ```toml
 [dependencies]
-rapina = { version = "0.13.0", features = ["otel"] }
+rapina = { version = "0.14.0", features = ["otel"] }
 ```
 
 Then configure the exporter with `with_telemetry`:
@@ -117,6 +117,10 @@ Responses with a 5xx status mark the span as an error. Log lines emitted inside 
 ## Distributed tracing
 
 Incoming requests with a W3C `traceparent` header continue the upstream trace: the request span is linked to the remote parent, and spans exported from your service appear in the same trace as the calling service.
+
+## Trace IDs
+
+`TraceIdMiddleware` gives every request a trace ID that handlers read through the `Context` extractor and that is echoed in the `x-trace-id` response header. An incoming `x-trace-id` header is reused when it holds a valid ID; when it is absent, `x-request-id` is read with the same check. A valid ID is at most 128 bytes and contains only `A-Z`, `a-z`, `0-9`, `-`, `_`, `.` and `:`. Anything else is ignored and the generated UUID is kept. The request itself is never rejected.
 
 ## Trying it locally
 
