@@ -7,6 +7,3 @@ Cargo.lock
 
 # Zola build output
 docs/public/
-
-# vscode
-.vscode/
