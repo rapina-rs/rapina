@@ -787,7 +787,7 @@ pub fn database(
 
     // Auto-wire mod declarations into src/main.rs
     let plural_names: Vec<&str> = imported.iter().map(|(name, _)| name.as_str()).collect();
-    if let Err(e) = codegen::wire_main_rs(&plural_names, Path::new(".")) {
+    if let Err(e) = codegen::wire_resource_modules(&plural_names, Path::new(".")) {
         eprintln!("  {} Could not auto-wire main.rs: {}", "!".yellow(), e);
     }
 

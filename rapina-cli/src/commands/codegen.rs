@@ -827,6 +827,28 @@ fn create_feature_module_in(
     Ok(())
 }
 
+/// Wires the modules that `rapina add resource` and `rapina import` generate into `src/main.rs`:
+/// `entity` (the shared `src/entity.rs` that every resource's handlers use) first, then each
+/// resource module.
+pub(crate) fn wire_resource_modules(resources: &[&str], project_root: &Path) -> Result<(), String> {
+    let mut modules = vec!["entity"];
+    modules.extend(resources.iter().copied().filter(|r| *r != "entity"));
+    wire_main_rs(&modules, project_root)
+}
+
+/// The module a `mod <name>;` line declares, if it is one (`pub mod` and `pub(crate) mod` too).
+fn declared_module(line: &str) -> Option<&str> {
+    let mut rest = line.trim();
+    if let Some(after_pub) = rest.strip_prefix("pub") {
+        rest = after_pub.trim_start();
+        if rest.starts_with('(') {
+            rest = rest[rest.find(')')? + 1..].trim_start();
+        }
+    }
+    let name = rest.strip_prefix("mod ")?.strip_suffix(';')?.trim();
+    Some(name)
+}
+
 /// Inserts `mod <name>;` declarations into `src/main.rs` for any modules not
 /// already declared. Silently returns Ok if main.rs does not exist.
 pub(crate) fn wire_main_rs(modules: &[&str], project_root: &Path) -> Result<(), String> {
@@ -838,17 +860,11 @@ pub(crate) fn wire_main_rs(modules: &[&str], project_root: &Path) -> Result<(), 
     let content =
         fs::read_to_string(&main_path).map_err(|e| format!("Failed to read main.rs: {e}"))?;
 
-    // Filter out modules already declared.
+    // Filter out modules already declared, with or without a visibility (`pub mod entity;`).
     let new_modules: Vec<&str> = modules
         .iter()
         .copied()
-        .filter(|m| {
-            !content.lines().any(|l| {
-                l.trim_start().starts_with("mod ")
-                    && l.trim_end().ends_with(';')
-                    && l.contains(&format!("mod {m};"))
-            })
-        })
+        .filter(|m| !content.lines().any(|l| declared_module(l) == Some(*m)))
         .collect();
 
     if new_modules.is_empty() {
@@ -996,6 +1012,55 @@ fn main() {}
         let mod_pos = content.find("mod todos;").unwrap();
         let main_pos = content.find("fn main()").unwrap();
         assert!(mod_pos < main_pos);
+    }
+
+    #[test]
+    fn resource_modules_wire_entity_once() {
+        let dir = TempDir::new().unwrap();
+        let root = write_main(
+            &dir,
+            "\
+use rapina::prelude::*;
+
+#[tokio::main]
+async fn main() {}
+",
+        );
+        // `rapina add resource post` and then `rapina add resource comment`.
+        wire_resource_modules(&["posts"], &root).unwrap();
+        wire_resource_modules(&["comments"], &root).unwrap();
+        let content = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
+        assert_eq!(content.matches("mod entity;").count(), 1);
+        assert_eq!(content.matches("mod posts;").count(), 1);
+        assert_eq!(content.matches("mod comments;").count(), 1);
+        let entity_pos = content.find("mod entity;").unwrap();
+        assert!(entity_pos < content.find("mod posts;").unwrap());
+        assert!(content.find("mod comments;").unwrap() < content.find("#[tokio::main]").unwrap());
+    }
+
+    #[test]
+    fn skips_a_module_declared_with_a_visibility() {
+        let dir = TempDir::new().unwrap();
+        let root = write_main(
+            &dir,
+            "pub mod entity;\npub(crate) mod posts;\n\nfn main() {}\n",
+        );
+        wire_resource_modules(&["posts"], &root).unwrap();
+        let content = std::fs::read_to_string(root.join("src/main.rs")).unwrap();
+        assert_eq!(
+            content,
+            "pub mod entity;\npub(crate) mod posts;\n\nfn main() {}\n"
+        );
+    }
+
+    #[test]
+    fn declared_module_reads_mod_lines_only() {
+        assert_eq!(declared_module("mod entity;"), Some("entity"));
+        assert_eq!(declared_module("  pub mod entity;"), Some("entity"));
+        assert_eq!(declared_module("pub(crate) mod posts;"), Some("posts"));
+        assert_eq!(declared_module("mod tests {"), None);
+        assert_eq!(declared_module("use crate::entity::Post;"), None);
+        assert_eq!(declared_module("// mod entity;"), None);
     }
 
     #[test]
