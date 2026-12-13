@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use crate::jobs::JobRequest;
 use crate::jobs::RapinaJobs;
-use crate::jobs::model::JobRow;
+use crate::jobs::model::{JobRow, Lease};
 use crate::jobs::worker::ResolvedQueueConfig;
 
 /// `last_error` recorded by the reaper on a reclaimed or failed row.
@@ -181,7 +181,7 @@ impl Postgres {
         )
     }
 
-    pub fn build_retry_stmt(job_id: Uuid, error: &str, delay_secs: f64) -> Statement {
+    pub fn build_retry_stmt(lease: Lease, error: &str, delay_secs: f64) -> Statement {
         let t = RapinaJobs::table_name();
         let att = RapinaJobs::attempts();
         let le = RapinaJobs::last_error();
@@ -199,7 +199,7 @@ impl Postgres {
                    {r}  = CURRENT_TIMESTAMP + make_interval(secs => $2),
                    {lu} = NULL,
                    {sa} = NULL
-               WHERE {id} = $3::uuid AND {st} = 'running'"#
+               WHERE {id} = $3::uuid AND {st} = 'running' AND {att} = $4"#
         );
 
         Statement::from_sql_and_values(
@@ -208,12 +208,13 @@ impl Postgres {
             [
                 Value::String(Some(error.to_owned())),
                 Value::Double(Some(delay_secs)),
-                Value::String(Some(job_id.to_string())),
+                Value::String(Some(lease.job_id.to_string())),
+                Value::Int(Some(lease.attempts)),
             ],
         )
     }
 
-    pub fn build_fail_stmt(job_id: Uuid, error: &str) -> Statement {
+    pub fn build_fail_stmt(lease: Lease, error: &str) -> Statement {
         let t = RapinaJobs::table_name();
         let att = RapinaJobs::attempts();
         let le = RapinaJobs::last_error();
@@ -227,7 +228,7 @@ impl Postgres {
                    {le} = $1,
                    {st} = 'failed',
                    {fa} = CURRENT_TIMESTAMP
-               WHERE {id} = $2::uuid AND {st} = 'running'"#
+               WHERE {id} = $2::uuid AND {st} = 'running' AND {att} = $3"#
         );
 
         Statement::from_sql_and_values(
@@ -235,13 +236,15 @@ impl Postgres {
             &sql,
             [
                 Value::String(Some(error.to_owned())),
-                Value::String(Some(job_id.to_string())),
+                Value::String(Some(lease.job_id.to_string())),
+                Value::Int(Some(lease.attempts)),
             ],
         )
     }
 
-    pub fn build_success_stmt(job_id: Uuid) -> Statement {
+    pub fn build_success_stmt(lease: Lease) -> Statement {
         let t = RapinaJobs::table_name();
+        let att = RapinaJobs::attempts();
         let st = RapinaJobs::status();
         let fa = RapinaJobs::finished_at();
         let lu = RapinaJobs::locked_until();
@@ -252,13 +255,16 @@ impl Postgres {
                SET {st} = 'completed',
                    {fa} = CURRENT_TIMESTAMP,
                    {lu} = NULL
-               WHERE {id} = $1::uuid AND {st} = 'running'"#
+               WHERE {id} = $1::uuid AND {st} = 'running' AND {att} = $2"#
         );
 
         Statement::from_sql_and_values(
             DbBackend::Postgres,
             &sql,
-            [Value::String(Some(job_id.to_string()))],
+            [
+                Value::String(Some(lease.job_id.to_string())),
+                Value::Int(Some(lease.attempts)),
+            ],
         )
     }
 }
@@ -465,7 +471,7 @@ impl Mysql {
         )
     }
 
-    pub fn build_retry_stmt(job_id: Uuid, error: &str, delay_secs: f64) -> Statement {
+    pub fn build_retry_stmt(lease: Lease, error: &str, delay_secs: f64) -> Statement {
         let t = RapinaJobs::table_name();
         let att = RapinaJobs::attempts();
         let le = RapinaJobs::last_error();
@@ -483,7 +489,7 @@ impl Mysql {
                    {r}  = CURRENT_TIMESTAMP + INTERVAL ? MICROSECOND,
                    {lu} = NULL,
                    {sa} = NULL
-               WHERE {id} = ? AND {st} = 'running'"#
+               WHERE {id} = ? AND {st} = 'running' AND {att} = ?"#
         );
 
         Statement::from_sql_and_values(
@@ -492,12 +498,13 @@ impl Mysql {
             [
                 Value::String(Some(error.to_owned())),
                 Value::BigInt(Some((delay_secs * 1_000_000.0) as i64)),
-                Value::Uuid(Some(job_id)),
+                Value::Uuid(Some(lease.job_id)),
+                Value::Int(Some(lease.attempts)),
             ],
         )
     }
 
-    pub fn build_fail_stmt(job_id: Uuid, error: &str) -> Statement {
+    pub fn build_fail_stmt(lease: Lease, error: &str) -> Statement {
         let t = RapinaJobs::table_name();
         let att = RapinaJobs::attempts();
         let le = RapinaJobs::last_error();
@@ -511,7 +518,7 @@ impl Mysql {
                    {le} = ?,
                    {st} = 'failed',
                    {fa} = CURRENT_TIMESTAMP
-               WHERE {id} = ? AND {st} = 'running'"#
+               WHERE {id} = ? AND {st} = 'running' AND {att} = ?"#
         );
 
         Statement::from_sql_and_values(
@@ -519,13 +526,15 @@ impl Mysql {
             &sql,
             [
                 Value::String(Some(error.to_owned())),
-                Value::Uuid(Some(job_id)),
+                Value::Uuid(Some(lease.job_id)),
+                Value::Int(Some(lease.attempts)),
             ],
         )
     }
 
-    pub fn build_success_stmt(job_id: Uuid) -> Statement {
+    pub fn build_success_stmt(lease: Lease) -> Statement {
         let t = RapinaJobs::table_name();
+        let att = RapinaJobs::attempts();
         let st = RapinaJobs::status();
         let fa = RapinaJobs::finished_at();
         let lu = RapinaJobs::locked_until();
@@ -536,10 +545,17 @@ impl Mysql {
                SET {st} = 'completed',
                    {fa} = CURRENT_TIMESTAMP,
                    {lu} = NULL
-               WHERE {id} = ? AND {st} = 'running'"#
+               WHERE {id} = ? AND {st} = 'running' AND {att} = ?"#
         );
 
-        Statement::from_sql_and_values(DbBackend::MySql, &sql, [Value::Uuid(Some(job_id))])
+        Statement::from_sql_and_values(
+            DbBackend::MySql,
+            &sql,
+            [
+                Value::Uuid(Some(lease.job_id)),
+                Value::Int(Some(lease.attempts)),
+            ],
+        )
     }
 }
 
@@ -693,7 +709,7 @@ impl Sqlite {
         )
     }
 
-    pub fn build_retry_stmt(job_id: Uuid, error: &str, delay_secs: f64) -> Statement {
+    pub fn build_retry_stmt(lease: Lease, error: &str, delay_secs: f64) -> Statement {
         let t = RapinaJobs::table_name();
         let att = RapinaJobs::attempts();
         let le = RapinaJobs::last_error();
@@ -711,7 +727,7 @@ impl Sqlite {
                    {r}  = datetime('now', '+' || ? || ' seconds'),
                    {lu} = NULL,
                    {sa} = NULL
-               WHERE {id} = ? AND {st} = 'running'"#
+               WHERE {id} = ? AND {st} = 'running' AND {att} = ?"#
         );
 
         Statement::from_sql_and_values(
@@ -720,12 +736,13 @@ impl Sqlite {
             [
                 Value::String(Some(error.to_owned())),
                 Value::Double(Some(delay_secs)),
-                Value::String(Some(job_id.to_string())),
+                Value::String(Some(lease.job_id.to_string())),
+                Value::Int(Some(lease.attempts)),
             ],
         )
     }
 
-    pub fn build_fail_stmt(job_id: Uuid, error: &str) -> Statement {
+    pub fn build_fail_stmt(lease: Lease, error: &str) -> Statement {
         let t = RapinaJobs::table_name();
         let att = RapinaJobs::attempts();
         let le = RapinaJobs::last_error();
@@ -739,7 +756,7 @@ impl Sqlite {
                    {le} = ?,
                    {st} = 'failed',
                    {fa} = datetime('now')
-               WHERE {id} = ? AND {st} = 'running'"#
+               WHERE {id} = ? AND {st} = 'running' AND {att} = ?"#
         );
 
         Statement::from_sql_and_values(
@@ -747,13 +764,15 @@ impl Sqlite {
             &sql,
             [
                 Value::String(Some(error.to_owned())),
-                Value::String(Some(job_id.to_string())),
+                Value::String(Some(lease.job_id.to_string())),
+                Value::Int(Some(lease.attempts)),
             ],
         )
     }
 
-    pub fn build_success_stmt(job_id: Uuid) -> Statement {
+    pub fn build_success_stmt(lease: Lease) -> Statement {
         let t = RapinaJobs::table_name();
+        let att = RapinaJobs::attempts();
         let st = RapinaJobs::status();
         let fa = RapinaJobs::finished_at();
         let lu = RapinaJobs::locked_until();
@@ -764,13 +783,16 @@ impl Sqlite {
                SET {st} = 'completed',
                    {fa} = datetime('now'),
                    {lu} = NULL
-               WHERE {id} = ? AND {st} = 'running'"#
+               WHERE {id} = ? AND {st} = 'running' AND {att} = ?"#
         );
 
         Statement::from_sql_and_values(
             DbBackend::Sqlite,
             &sql,
-            [Value::String(Some(job_id.to_string()))],
+            [
+                Value::String(Some(lease.job_id.to_string())),
+                Value::Int(Some(lease.attempts)),
+            ],
         )
     }
 }

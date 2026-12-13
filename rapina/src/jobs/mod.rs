@@ -425,7 +425,7 @@ mod tests {
 
     #[test]
     fn mysql_retry_stmt_uses_microsecond() {
-        let stmt = backend::Mysql::build_retry_stmt(Uuid::new_v4(), "err", 1.7);
+        let stmt = backend::Mysql::build_retry_stmt(test_lease(), "err", 1.7);
         assert!(
             stmt.sql.contains("MICROSECOND"),
             "MySQL retry stmt should use MICROSECOND: {}",
@@ -437,23 +437,52 @@ mod tests {
 
     #[test]
     fn mysql_build_retry_stmt_uses_uuid_value() {
-        let stmt = backend::Mysql::build_retry_stmt(Uuid::new_v4(), "err", 0.5);
+        let stmt = backend::Mysql::build_retry_stmt(test_lease(), "err", 0.5);
         let vals = stmt.values.as_ref().unwrap();
         assert!(matches!(&vals.0[2], sea_orm::Value::Uuid(Some(_))));
     }
 
     #[test]
     fn sqlite_build_retry_stmt_uses_string_uuid() {
-        let stmt = backend::Sqlite::build_retry_stmt(Uuid::new_v4(), "err", 0.5);
+        let stmt = backend::Sqlite::build_retry_stmt(test_lease(), "err", 0.5);
         let vals = stmt.values.as_ref().unwrap();
         assert!(matches!(&vals.0[2], sea_orm::Value::String(Some(_))));
     }
 
     #[test]
     fn postgres_build_retry_stmt_uses_string_uuid() {
-        let stmt = backend::Postgres::build_retry_stmt(Uuid::new_v4(), "err", 0.5);
+        let stmt = backend::Postgres::build_retry_stmt(test_lease(), "err", 0.5);
         let vals = stmt.values.as_ref().unwrap();
         assert!(matches!(&vals.0[2], sea_orm::Value::String(Some(_))));
+    }
+
+    fn test_lease() -> model::Lease {
+        model::Lease {
+            job_id: Uuid::new_v4(),
+            attempts: 2,
+        }
+    }
+
+    #[test]
+    fn terminal_stmts_are_fenced_on_the_claimed_attempts() {
+        let lease = test_lease();
+        let stmts = [
+            backend::Postgres::build_retry_stmt(lease, "err", 0.5),
+            backend::Postgres::build_fail_stmt(lease, "err"),
+            backend::Postgres::build_success_stmt(lease),
+            backend::Mysql::build_retry_stmt(lease, "err", 0.5),
+            backend::Mysql::build_fail_stmt(lease, "err"),
+            backend::Mysql::build_success_stmt(lease),
+            backend::Sqlite::build_retry_stmt(lease, "err", 0.5),
+            backend::Sqlite::build_fail_stmt(lease, "err"),
+            backend::Sqlite::build_success_stmt(lease),
+        ];
+        for stmt in stmts {
+            let fence = format!("AND {} = ", RapinaJobs::attempts());
+            assert!(stmt.sql.contains(&fence), "missing fence: {}", stmt.sql);
+            let vals = stmt.values.as_ref().unwrap();
+            assert_eq!(vals.0.last(), Some(&sea_orm::Value::Int(Some(2))));
+        }
     }
 
     #[tokio::test]

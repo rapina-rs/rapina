@@ -129,6 +129,28 @@ impl JobRow {
     pub fn parse_status(&self) -> Result<JobStatus, String> {
         self.status.parse()
     }
+
+    /// The claim this row was read under, for fencing the worker's final write.
+    pub(crate) fn lease(&self) -> Lease {
+        Lease {
+            job_id: self.id,
+            attempts: self.attempts,
+        }
+    }
+}
+
+/// A worker's claim on a running job: the job id plus the `attempts` value it
+/// was claimed at.
+///
+/// Every path that moves a job out of `running` other than success (a retry,
+/// a failure, the reaper taking back an expired lease) bumps `attempts`, and a
+/// job only gets back to `running` through a fresh claim. So once a lease
+/// expires and another worker claims the job, the old lease no longer matches
+/// the row, and the terminal writes in `backend` match on both columns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Lease {
+    pub(crate) job_id: Uuid,
+    pub(crate) attempts: i32,
 }
 
 #[cfg(test)]
