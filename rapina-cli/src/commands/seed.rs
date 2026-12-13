@@ -173,7 +173,14 @@ fn quote_ident(backend: DatabaseBackend, name: &str) -> String {
         DatabaseBackend::Postgres | DatabaseBackend::Sqlite => {
             format!("\"{}\"", name.replace('"', "\"\""))
         }
+        other => unsupported(other),
     }
+}
+
+/// `DatabaseBackend` is `#[non_exhaustive]`, but SeaORM 2.0 has no backend
+/// beyond the three the seed SQL is written for.
+fn unsupported(backend: DatabaseBackend) -> ! {
+    unreachable!("no seed SQL for the {backend:?} backend")
 }
 
 // -- Validation --
@@ -222,10 +229,11 @@ async fn discover_tables(
              WHERE table_schema = DATABASE() AND table_name NOT LIKE 'seaql_%' \
              ORDER BY table_name"
             .to_string(),
+        other => unsupported(other),
     };
 
     let rows = conn
-        .query_all(Statement::from_string(conn.get_database_backend(), sql))
+        .query_all_raw(Statement::from_string(conn.get_database_backend(), sql))
         .await
         .map_err(|e| format!("Failed to discover tables: {}", e))?;
 
@@ -287,7 +295,7 @@ async fn insert_records(
 
         let sea_values: Vec<sea_orm::Value> = values.iter().map(|v| json_to_sea_value(v)).collect();
 
-        conn.execute(Statement::from_sql_and_values(backend, &sql, sea_values))
+        conn.execute_raw(Statement::from_sql_and_values(backend, &sql, sea_values))
             .await
             .map_err(|e| format!("Failed to insert record into '{}': {}", table_name, e))?;
     }
@@ -302,6 +310,7 @@ fn build_placeholders(backend: DatabaseBackend, count: usize) -> String {
             .collect::<Vec<_>>()
             .join(", "),
         DatabaseBackend::Sqlite | DatabaseBackend::MySql => vec!["?"; count].join(", "),
+        other => unsupported(other),
     }
 }
 
@@ -326,6 +335,7 @@ fn build_insert_sql(
                 quoted_table, cols, placeholders
             )
         }
+        other => unsupported(other),
     }
 }
 
@@ -335,8 +345,9 @@ async fn disable_fk_checks(conn: &impl ConnectionTrait) -> Result<(), String> {
         DatabaseBackend::Sqlite => "PRAGMA foreign_keys = OFF",
         DatabaseBackend::Postgres => "SET session_replication_role = 'replica'",
         DatabaseBackend::MySql => "SET FOREIGN_KEY_CHECKS = 0",
+        other => unsupported(other),
     };
-    conn.execute(Statement::from_string(backend, sql.to_string()))
+    conn.execute_raw(Statement::from_string(backend, sql.to_string()))
         .await
         .map_err(|e| format!("Failed to disable foreign key checks: {}", e))?;
     Ok(())
@@ -348,8 +359,9 @@ async fn enable_fk_checks(conn: &impl ConnectionTrait) -> Result<(), String> {
         DatabaseBackend::Sqlite => "PRAGMA foreign_keys = ON",
         DatabaseBackend::Postgres => "SET session_replication_role = 'origin'",
         DatabaseBackend::MySql => "SET FOREIGN_KEY_CHECKS = 1",
+        other => unsupported(other),
     };
-    conn.execute(Statement::from_string(backend, sql.to_string()))
+    conn.execute_raw(Statement::from_string(backend, sql.to_string()))
         .await
         .map_err(|e| format!("Failed to re-enable foreign key checks: {}", e))?;
     Ok(())
@@ -365,7 +377,7 @@ async fn truncate_tables(
         let quoted = quote_ident(backend, table_name);
         let sql = format!("DELETE FROM {}", quoted);
 
-        conn.execute(Statement::from_string(backend, sql))
+        conn.execute_raw(Statement::from_string(backend, sql))
             .await
             .map_err(|e| format!("Failed to truncate table '{}': {}", table_name, e))?;
 
@@ -430,7 +442,7 @@ fn json_to_sea_value(v: &serde_json::Value) -> sea_orm::Value {
             }
         }
         serde_json::Value::String(s) => s.clone().into(),
-        _ => sea_orm::Value::String(Some(Box::new(v.to_string()))),
+        _ => sea_orm::Value::String(Some(v.to_string())),
     }
 }
 
@@ -717,10 +729,7 @@ mod tests {
     fn json_to_sea_value_converts_string() {
         let v = serde_json::json!("hello");
         let result = json_to_sea_value(&v);
-        assert_eq!(
-            result,
-            sea_orm::Value::String(Some(Box::new("hello".to_string())))
-        );
+        assert_eq!(result, sea_orm::Value::String(Some("hello".to_string())));
     }
 
     #[test]
@@ -755,10 +764,7 @@ mod tests {
     fn json_to_sea_value_converts_array_to_string() {
         let v = serde_json::json!([1, 2, 3]);
         let result = json_to_sea_value(&v);
-        assert_eq!(
-            result,
-            sea_orm::Value::String(Some(Box::new("[1,2,3]".to_string())))
-        );
+        assert_eq!(result, sea_orm::Value::String(Some("[1,2,3]".to_string())));
     }
 
     // -- pluralize --
@@ -922,7 +928,7 @@ mod integration_tests {
 
     async fn setup_sqlite() -> DatabaseConnection {
         let conn = Database::connect("sqlite::memory:").await.unwrap();
-        conn.execute(Statement::from_string(
+        conn.execute_raw(Statement::from_string(
             DatabaseBackend::Sqlite,
             "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, email TEXT)".to_string(),
         ))

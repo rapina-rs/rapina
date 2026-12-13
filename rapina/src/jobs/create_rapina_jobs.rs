@@ -18,6 +18,7 @@
 //!
 //! Supports PostgreSQL, MySQL 8.0+, and SQLite 3.35+.
 
+use crate::jobs::backend::unsupported;
 use crate::migration::prelude::*;
 
 /// Migration that creates the `rapina_jobs` table and its partial index.
@@ -144,6 +145,7 @@ impl MigrationTrait for Migration {
             sea_orm::DbBackend::Sqlite => {
                 // no index needed — SQLite is single-writer
             }
+            other => return Err(unsupported(other)),
         }
 
         Ok(())
@@ -169,6 +171,7 @@ impl MigrationTrait for Migration {
             sea_orm::DbBackend::Sqlite => {
                 // no index was created in `up`
             }
+            other => return Err(unsupported(other)),
         }
 
         manager
