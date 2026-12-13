@@ -3,15 +3,44 @@
 use quote::quote;
 
 pub(crate) fn derive_config_impl(input: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
-    let input: syn::DeriveInput = syn::parse2(input).expect("expected struct");
+    let input: syn::DeriveInput = match syn::parse2(input) {
+        Ok(input) => input,
+        Err(e) => return e.to_compile_error(),
+    };
     let name = &input.ident;
 
     let fields = match &input.data {
         syn::Data::Struct(data) => match &data.fields {
             syn::Fields::Named(fields) => &fields.named,
-            _ => panic!("Config derive only supports structs with named fields"),
+            syn::Fields::Unnamed(fields) => {
+                return syn::Error::new_spanned(
+                    fields,
+                    "Config derive only supports structs with named fields",
+                )
+                .to_compile_error();
+            }
+            syn::Fields::Unit => {
+                return syn::Error::new_spanned(
+                    name,
+                    "Config derive only supports structs with named fields",
+                )
+                .to_compile_error();
+            }
         },
-        _ => panic!("Config derive only supports structs"),
+        syn::Data::Enum(data) => {
+            return syn::Error::new_spanned(
+                data.enum_token,
+                "Config derive only supports structs, not enums",
+            )
+            .to_compile_error();
+        }
+        syn::Data::Union(data) => {
+            return syn::Error::new_spanned(
+                data.union_token,
+                "Config derive only supports structs, not unions",
+            )
+            .to_compile_error();
+        }
     };
 
     let mut field_inits = Vec::new();
@@ -149,21 +178,54 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Config derive only supports structs")]
-    fn test_config_rejects_non_struct_input() {
-        derive_config_impl(quote! {
+    fn test_config_rejects_enum_with_compile_error() {
+        let output = derive_config_impl(quote! {
             enum AppConfig {
                 Dev,
                 Prod,
             }
-        });
+        })
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("Config derive only supports structs, not enums"));
+        assert!(!output.contains("from_env"));
     }
 
     #[test]
-    #[should_panic(expected = "Config derive only supports structs with named fields")]
-    fn test_config_rejects_tuple_struct() {
-        derive_config_impl(quote! {
+    fn test_config_rejects_union_with_compile_error() {
+        let output = derive_config_impl(quote! {
+            union AppConfig {
+                port: u16,
+                debug: bool,
+            }
+        })
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("Config derive only supports structs, not unions"));
+    }
+
+    #[test]
+    fn test_config_rejects_tuple_struct_with_compile_error() {
+        let output = derive_config_impl(quote! {
             struct AppConfig(String);
-        });
+        })
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("Config derive only supports structs with named fields"));
+        assert!(!output.contains("from_env"));
+    }
+
+    #[test]
+    fn test_config_rejects_unit_struct_with_compile_error() {
+        let output = derive_config_impl(quote! {
+            struct AppConfig;
+        })
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("Config derive only supports structs with named fields"));
     }
 }
