@@ -14,6 +14,7 @@ use crate::metrics::{MetricsMiddleware, MetricsRegistry, metrics_handler};
 use crate::middleware::{CompressionConfig, CompressionMiddleware};
 use crate::middleware::{
     CorsConfig, CorsMiddleware, Middleware, MiddlewareStack, RequestLogConfig, RequestLogMiddleware,
+    SecurityHeadersConfig, SecurityHeadersMiddleware,
 };
 #[cfg(feature = "rate-limit")]
 use crate::middleware::{RateLimitConfig, RateLimitMiddleware};
@@ -368,6 +369,15 @@ impl Rapina {
     pub fn with_request_log(mut self, config: RequestLogConfig) -> Self {
         self.middlewares
             .add(RequestLogMiddleware::with_config(config));
+        self
+    }
+
+    /// Adds opt-in security headers to responses.
+    ///
+    /// Configure CSP and HSTS for your own content and HTTPS deployment.
+    /// Register this before middleware that may return early.
+    pub fn with_security_headers(mut self, config: SecurityHeadersConfig) -> Self {
+        self.middlewares.add(SecurityHeadersMiddleware::new(config));
         self
     }
 
