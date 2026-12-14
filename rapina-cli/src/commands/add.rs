@@ -51,7 +51,7 @@ pub fn resource(name: String, fields: Vec<FieldInfo>, with_timestamps: bool) -> 
     codegen::update_entity_file(pascal, &fields, timestamps_attr, None, false, &[])?;
     codegen::create_migration_file(plural, pascal_plural, &fields, with_timestamps, None)?;
 
-    if let Err(e) = codegen::wire_main_rs(&[plural.as_str()], Path::new(".")) {
+    if let Err(e) = codegen::wire_resource_modules(&[plural.as_str()], Path::new(".")) {
         eprintln!("  {} Could not auto-wire main.rs: {}", "!".yellow(), e);
     }
     print_next_steps(pascal);

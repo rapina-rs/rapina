@@ -3,7 +3,7 @@ use std::path::Path;
 use super::{
     generate_cargo_toml, generate_database_config, generate_db_import, generate_env_content,
     generate_gitignore, generate_gitignore_extras, generate_rapina_dep,
-    generate_with_database_line, write_file, write_migrate_bin,
+    generate_with_database_line, write_empty_migrations_mod, write_file, write_migrate_bin,
 };
 
 pub fn generate(
@@ -42,6 +42,7 @@ pub fn generate(
 
     if db_type.is_some() {
         write_migrate_bin(src_path)?;
+        write_empty_migrations_mod(src_path)?;
     }
 
     Ok(())
@@ -133,6 +134,8 @@ mod tests {
         )
         .unwrap();
         assert!(src.join("bin").join("rapina_migrate.rs").exists());
+        // The migrate binary includes `../migrations/mod.rs`: it must exist for the project to build.
+        assert!(src.join("migrations").join("mod.rs").exists());
     }
 
     #[test]
@@ -142,5 +145,6 @@ mod tests {
         std::fs::create_dir_all(&src).unwrap();
         generate("myapp", dir.path(), &src, None).unwrap();
         assert!(!src.join("bin").join("rapina_migrate.rs").exists());
+        assert!(!src.join("migrations").exists());
     }
 }
