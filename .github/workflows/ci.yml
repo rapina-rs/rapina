@@ -171,7 +171,7 @@ jobs:
         run: cargo test --locked --doc --all-features
 
   msrv:
-    name: MSRV (1.89)
+    name: MSRV (1.94)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -179,7 +179,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31
         with:
-          toolchain: "1.89"
+          toolchain: "1.94"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: |
@@ -200,7 +200,7 @@ jobs:
         run: |
           # The whole point of this job is that the declared version is the one
           # that compiles the tree, so fail loudly if the pin comes back.
-          rustc --version | grep -q '^rustc 1\.89\.'
+          rustc --version | grep -q '^rustc 1\.94\.'
           cargo check --locked --all-features --all-targets
 
   publish-dry-run:

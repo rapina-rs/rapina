@@ -7,9 +7,33 @@ pub(crate) fn relay_macro_impl(
     attr: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
-    let pattern: LitStr = syn::parse2(attr).expect("expected pattern as string literal");
+    let pattern: LitStr = match syn::parse2(attr) {
+        Ok(pattern) => pattern,
+        Err(e) => {
+            return syn::Error::new(
+                e.span(),
+                "#[relay] expects the channel pattern as a string literal, e.g. #[relay(\"room:*\")]",
+            )
+            .to_compile_error();
+        }
+    };
     let pattern_str = pattern.value();
-    let func: ItemFn = syn::parse2(item).expect("#[relay] must be applied to an async function");
+    let func: ItemFn = match syn::parse2(item) {
+        Ok(func) => func,
+        Err(e) => {
+            return syn::Error::new(e.span(), "#[relay] must be applied to an async function")
+                .to_compile_error();
+        }
+    };
+
+    // The generated wrapper awaits the handler.
+    if func.sig.asyncness.is_none() {
+        return syn::Error::new(
+            func.sig.fn_token.span,
+            "#[relay] must be applied to an async function",
+        )
+        .to_compile_error();
+    }
 
     let func_name = &func.sig.ident;
     let func_name_str = func_name.to_string();
@@ -152,5 +176,63 @@ mod tests {
         assert!(output_str.contains("let relay ="));
         assert!(output_str.contains("let log ="));
         assert!(output_str.contains("FromRequestParts"));
+    }
+
+    #[test]
+    fn test_relay_macro_non_string_pattern_is_compile_error() {
+        let output = relay_macro_impl(
+            quote!(room),
+            quote! {
+                async fn room(event: rapina::relay::RelayEvent) -> Result<(), rapina::error::Error> {
+                    Ok(())
+                }
+            },
+        )
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("channel pattern as a string literal"));
+        assert!(!output.contains("ChannelDescriptor"));
+    }
+
+    #[test]
+    fn test_relay_macro_missing_pattern_is_compile_error() {
+        let output = relay_macro_impl(
+            quote!(),
+            quote! {
+                async fn room(event: rapina::relay::RelayEvent) -> Result<(), rapina::error::Error> {
+                    Ok(())
+                }
+            },
+        )
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("channel pattern as a string literal"));
+    }
+
+    #[test]
+    fn test_relay_macro_on_non_function_is_compile_error() {
+        let output = relay_macro_impl(quote!("room:*"), quote! { struct Room; }).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("must be applied to an async function"));
+    }
+
+    #[test]
+    fn test_relay_macro_on_sync_function_is_compile_error() {
+        let output = relay_macro_impl(
+            quote!("room:*"),
+            quote! {
+                fn room(event: rapina::relay::RelayEvent) -> Result<(), rapina::error::Error> {
+                    Ok(())
+                }
+            },
+        )
+        .to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("must be applied to an async function"));
+        assert!(!output.contains("__rapina_channel_room"));
     }
 }

@@ -2,7 +2,7 @@
 name = "rapina"
 version = "0.14.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.94"
 description = "A fast, type-safe web framework for Rust inspired by FastAPI"
 license = "MIT"
 repository = "https://github.com/rapina-rs/rapina"
@@ -81,10 +81,10 @@ rapina-macros = { version = "0.14.0", path = "../rapina-macros/" }
 inventory = "0.3"
 
 # Database (optional)
-sea-orm = { version = "1.1", optional = true, features = ["runtime-tokio-rustls"] }
+sea-orm = { version = "2.0.4", optional = true, features = ["runtime-tokio-rustls"] }
 
 # Database migration (optional)
-sea-orm-migration = { version = "1.1", optional = true, features = ["runtime-tokio-rustls"] }
+sea-orm-migration = { version = "2.0.4", optional = true, features = ["runtime-tokio-rustls"] }
 async-trait = { version = "0.1", optional = true }
 base64 = { version = "0.23", optional = true }
 
@@ -123,8 +123,7 @@ matchit = "0.9"
 nix = { version = "0.31", features = ["signal"] }
 # In-memory span exporter for the otel propagation/export test.
 opentelemetry_sdk = { version = "0.33", features = ["testing"] }
-# serial_test 4 requires rustc 1.93; the 3.x line still builds at the declared MSRV
-serial_test = "3"
+serial_test = "4"
 tempfile = "3"
 tower = { version = "0.5", features = ["limit"] }
 

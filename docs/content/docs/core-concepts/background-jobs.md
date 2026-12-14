@@ -353,7 +353,7 @@ let parsed: JobStatus = "running".parse().unwrap();
 ```rust
 use rapina::database::{Db, DbError};
 use rapina::jobs::JobRow;
-use rapina::sea_orm::{ConnectionTrait, FromQueryResult, Statement};
+use rapina::sea_orm::{FromQueryResult, Statement};
 
 async fn failed_email_jobs(db: &Db) -> Result<Vec<JobRow>, DbError> {
     let rows = JobRow::find_by_statement(Statement::from_string(
