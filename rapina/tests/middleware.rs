@@ -834,7 +834,9 @@ async fn security_headers_support_explicit_application_policies() {
     let config = SecurityHeadersConfig {
         frame_options: None,
         strict_transport_security: Some(http::HeaderValue::from_static("max-age=31536000")),
-        content_security_policy: Some(http::HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'")),
+        content_security_policy: Some(http::HeaderValue::from_static(
+            "default-src 'self'; frame-ancestors 'none'",
+        )),
         permissions_policy: Some(http::HeaderValue::from_static("camera=(), microphone=()")),
         ..SecurityHeadersConfig::default()
     };
