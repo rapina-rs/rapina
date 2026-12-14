@@ -19,6 +19,7 @@ mod otel;
 #[cfg(feature = "rate-limit")]
 mod rate_limit;
 mod request_log;
+mod security_headers;
 mod timeout;
 #[cfg(feature = "tower")]
 mod tower;
@@ -33,6 +34,7 @@ pub use otel::TraceContextMiddleware;
 #[cfg(feature = "rate-limit")]
 pub use rate_limit::{KeyExtractor, RateLimitConfig, RateLimitMiddleware};
 pub use request_log::{RequestLogConfig, RequestLogMiddleware};
+pub use security_headers::{SecurityHeadersConfig, SecurityHeadersMiddleware};
 pub use timeout::TimeoutMiddleware;
 #[cfg(feature = "tower")]
 pub use tower::{RapinaService, TowerLayerMiddleware};
