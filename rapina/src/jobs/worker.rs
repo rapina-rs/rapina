@@ -47,7 +47,7 @@ use tracing::Instrument;
 
 use crate::error::panic_payload_message;
 use crate::jobs::backend::{Mysql, Postgres, Sqlite, unsupported};
-use crate::jobs::retry::{apply_failure, apply_success};
+use crate::jobs::retry::{Settled, apply_failure, apply_success};
 use crate::jobs::{JobDescriptor, JobRow, RetryPolicy};
 use crate::state::AppState;
 
@@ -94,7 +94,8 @@ pub struct JobConfig {
     /// bounded by `job_timeout + poll_interval`. Set this higher than your
     /// slowest handler: a handler that outlives its lease can be started a
     /// second time while the first execution is still running, and there is
-    /// no heartbeat to renew the lease mid-run.
+    /// no heartbeat to renew the lease mid-run. The run that lost its lease
+    /// cannot settle the job: its result is discarded with a `warn` log.
     pub job_timeout: Duration,
     /// Per-queue overrides layered on top of the global settings above.
     ///
@@ -537,9 +538,8 @@ impl Worker {
             // immediately without scheduling a retry.
             let _ = apply_failure(
                 db,
-                job.id,
+                job.lease(),
                 &format!("no handler registered for job type: {}", job.job_type),
-                job.attempts,
                 0,
                 &RetryPolicy::None,
             )
@@ -584,12 +584,12 @@ impl Worker {
             descriptor.retry_delay_secs,
         );
 
-        match result {
+        let settled = match result {
             Ok(()) => {
                 tracing::debug!(job_id = %job.id, job_type = %job.job_type, "Job completed");
-                if let Err(e) = apply_success(db, job.id).await {
-                    tracing::error!(job_id = %job.id, error = %e, "Failed to mark job as completed");
-                }
+                apply_success(db, job.lease())
+                    .await
+                    .inspect_err(|e| tracing::error!(job_id = %job.id, error = %e, "Failed to mark job as completed"))
             }
             Err(e) => {
                 if panicked {
@@ -597,19 +597,18 @@ impl Worker {
                 } else {
                     tracing::warn!(job_id = %job.id, job_type = %job.job_type, error = %e, "Job failed");
                 }
-                if let Err(db_err) = apply_failure(
-                    db,
-                    job.id,
-                    &e.to_string(),
-                    job.attempts,
-                    job.max_retries,
-                    &policy,
-                )
-                .await
-                {
-                    tracing::error!(job_id = %job.id, error = %db_err, "Failed to record job failure");
-                }
+                apply_failure(db, job.lease(), &e.to_string(), job.max_retries, &policy)
+                    .await
+                    .inspect_err(|db_err| tracing::error!(job_id = %job.id, error = %db_err, "Failed to record job failure"))
             }
+        };
+
+        if let Ok(Settled::LeaseLost) = settled {
+            tracing::warn!(
+                job_id = %job.id,
+                job_type = %job.job_type,
+                "Job outlived its lease and was taken back before it finished; result discarded"
+            );
         }
     }
 }
@@ -892,8 +891,9 @@ mod sqlite_tests {
     use sea_orm::{ConnectionTrait, Database, FromQueryResult, Statement};
     use uuid::Uuid;
 
+    use crate::jobs::backend::LEASE_EXPIRED_ERROR;
     use crate::jobs::backend::Sqlite;
-    use crate::jobs::retry::{apply_failure, apply_success};
+    use crate::jobs::retry::{Settled, apply_failure, apply_success};
     use crate::jobs::{JobDescriptor, JobRequest, JobResult, JobRow, RapinaJobs};
     use crate::jobs::{create_rapina_jobs, reap_indexes};
     use crate::state::AppState;
@@ -1111,26 +1111,73 @@ mod sqlite_tests {
     async fn terminal_writes_are_fenced_to_running_rows() {
         let db = jobs_db().await;
         let id = insert_job(&db, "reap_test_job", "default", 3).await;
+        let lease = fetch_row(&db, id).await.lease();
 
         // Never claimed, so the row is still `pending`: a stale worker's
         // failure or completion write must be a no-op instead of stomping it.
-        apply_failure(
+        let failed = apply_failure(
             &db,
-            id,
+            lease,
             "stale write",
-            0,
             3,
             &RetryPolicy::exponential(3, Duration::ZERO),
         )
         .await
         .unwrap();
-        apply_success(&db, id).await.unwrap();
+        let completed = apply_success(&db, lease).await.unwrap();
+        assert_eq!(
+            (failed, completed),
+            (Settled::LeaseLost, Settled::LeaseLost)
+        );
 
         let row = fetch_row(&db, id).await;
         assert_eq!(row.status, "pending");
         assert_eq!(row.attempts, 0);
         assert!(row.finished_at.is_none());
         assert!(row.last_error.is_none());
+    }
+
+    #[tokio::test]
+    async fn stale_lease_cannot_settle_a_reclaimed_job() {
+        let db = jobs_db().await;
+        let id = insert_job(&db, "reap_test_job", "default", 3).await;
+
+        // Worker A claims the job, then its handler outlives the lease.
+        let a = claim_batch(&db, &default_resolved_queue()).await.unwrap();
+        let lease_a = a[0].lease();
+        db.execute_unprepared(&format!(
+            "UPDATE {} SET locked_until=datetime('now','-10 seconds') WHERE id='{}'",
+            RapinaJobs::table_name(),
+            id
+        ))
+        .await
+        .unwrap();
+        assert_eq!(reap_expired(&db, "default").await.unwrap(), (0, 1));
+
+        // Worker B claims the reclaimed job and is now running it.
+        let b = claim_batch(&db, &default_resolved_queue()).await.unwrap();
+        let lease_b = b[0].lease();
+        assert_eq!(lease_b.attempts, lease_a.attempts + 1);
+
+        // A finally finishes. Neither outcome may touch B's run.
+        let policy = RetryPolicy::exponential(3, Duration::ZERO);
+        let late_failure = apply_failure(&db, lease_a, "late", 3, &policy)
+            .await
+            .unwrap();
+        let late_success = apply_success(&db, lease_a).await.unwrap();
+        assert_eq!(
+            (late_failure, late_success),
+            (Settled::LeaseLost, Settled::LeaseLost)
+        );
+
+        let row = fetch_row(&db, id).await;
+        assert_eq!(row.status, "running");
+        assert_eq!(row.attempts, 1);
+        assert_eq!(row.last_error.as_deref(), Some(LEASE_EXPIRED_ERROR));
+
+        // B's own result still lands.
+        assert_eq!(apply_success(&db, lease_b).await.unwrap(), Settled::Written);
+        assert_eq!(fetch_row(&db, id).await.status, "completed");
     }
 
     #[tokio::test]
