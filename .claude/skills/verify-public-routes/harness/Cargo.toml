@@ -1,0 +1,16 @@
+# Generated-input check for auth public route resolution. Not a workspace
+# member on purpose: it builds the real `rapina` crate from ../../../../rapina
+# with its own lockfile and target dir, so it never touches the shared target/.
+[package]
+name = "verify-public-routes"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dev-dependencies]
+rapina = { path = "../../../../rapina" }
+http = "1"
+proptest = { version = "=1.11.0", default-features = false, features = ["std", "bit-set"] }
+tokio = { version = "1", features = ["rt", "macros"] }
