@@ -16,6 +16,7 @@ Routine dependency-only updates are intentionally omitted unless they change use
 
 ### Fixed
 - **`rapina add resource` and `rapina import` wire `mod entity;`**: both write `src/entity.rs` and handlers that use `crate::entity`, but only added the resource modules to `src/main.rs`, so the project stopped compiling. They now add `mod entity;` too, once, and a module already declared as `pub mod` is no longer declared a second time (#905).
+- **`rapina new --db` builds out of the box**: the rest-api and auth templates now write an empty `src/migrations/mod.rs` next to `src/bin/rapina_migrate.rs`, which includes it, so `cargo build` no longer fails on the migrate binary of a fresh project. `rapina add resource` adds its migrations to that list (#906).
 
 ## [0.14.0] - 2026-12-11
 

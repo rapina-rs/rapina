@@ -123,8 +123,7 @@ matchit = "0.9"
 nix = { version = "0.31", features = ["signal"] }
 # In-memory span exporter for the otel propagation/export test.
 opentelemetry_sdk = { version = "0.33", features = ["testing"] }
-# serial_test 4 requires rustc 1.93; the 3.x line still builds at the declared MSRV
-serial_test = "3"
+serial_test = "4"
 tempfile = "3"
 tower = { version = "0.5", features = ["limit"] }
 
