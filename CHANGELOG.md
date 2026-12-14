@@ -9,6 +9,9 @@ Routine dependency-only updates are intentionally omitted unless they change use
 
 ## [Unreleased]
 
+### Added
+- **Opt-in security response headers**: `Rapina::with_security_headers(SecurityHeadersConfig)` sets nosniff, frame denial and referrer policy by default. Applications can configure CSP, Permissions-Policy and HSTS for their content and HTTPS deployment (#857).
+
 ### Changed
 - **Minimum supported Rust version is now 1.94**: SeaORM 2.0 and sqlx 0.9 declare `rust-version = "1.94"`, so the `database` features no longer build on anything older. Rust 1.94 is now required for every feature, and CI builds the tree on exactly that toolchain.
 - **SeaORM 2.0**: the `database` feature now builds on SeaORM 2.0, so `rapina::sea_orm` and `rapina::migration` re-export `sea-orm` and `sea-orm-migration` 2.0. Thanks to @aparo for the port (#734). If your app also depends on `sea-orm` or `sea-orm-migration` directly, bump both to 2.0 in your own `Cargo.toml`, or you end up with two copies of SeaORM whose types do not match. The changes you are most likely to hit: a raw `Statement` now runs through `execute_raw`, `query_one_raw` and `query_all_raw`, because `execute`, `query_one` and `query_all` take query builders; `Value::String` and `Value::Uuid` hold their value unboxed; `DatabaseBackend` is `#[non_exhaustive]`, so a `match` on it needs a wildcard arm; and SeaORM's default features no longer include `with-bigdecimal`, so enable it on your own `sea-orm` dependency if you use `BigDecimal` columns. SQLite inserts now use `RETURNING`, which needs SQLite 3.35 or newer, and the bundled SQLite moves past RUSTSEC-2026-0459. `rapina import` on SQLite still reads `INT` and `INTEGER` columns as `i32`, but `REAL` columns now import as `f64` instead of `Decimal`. SeaORM's [2.0 migration guide](https://www.sea-ql.org/blog/2026-01-12-sea-orm-2.0/) covers the rest.
