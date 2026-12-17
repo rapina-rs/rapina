@@ -43,8 +43,8 @@ impl Default for SecurityHeadersConfig {
 
 /// Applies configured security headers to ordinary and error responses.
 ///
-/// Configured values replace matching headers set by a handler. Register it
-/// outside middleware that can short-circuit if their responses need headers.
+/// Configured values replace matching headers set by a handler. The builder
+/// places this middleware outside the stack during preparation.
 #[derive(Debug, Clone)]
 pub struct SecurityHeadersMiddleware {
     config: SecurityHeadersConfig,
