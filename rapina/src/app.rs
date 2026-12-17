@@ -1118,16 +1118,15 @@ impl Rapina {
             base_uri: self.rfc7807_base_uri.clone(),
         });
 
-        // Trace context propagation runs first so the request span carries the
-        // parent extracted from incoming headers and wraps every other layer.
+        // Trace context propagation wraps the remaining application layers so the
+        // request span carries the parent extracted from incoming headers.
         #[cfg(feature = "otel")]
         if self.telemetry_config.is_some() {
             self.middlewares
                 .prepend(crate::middleware::TraceContextMiddleware::new());
         }
 
-        // Wrap all other middleware, including trace propagation and early responses.
-        // This wrapper runs first even when other middleware returns early.
+        // Wrap trace propagation and all other middleware, including early responses.
         if let Some(config) = self.security_headers.take() {
             self.middlewares.prepend(SecurityHeadersMiddleware::new(config));
         }
