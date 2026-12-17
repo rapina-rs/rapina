@@ -1113,10 +1113,6 @@ impl Rapina {
     /// hooks are the exception: [`TestClient`](crate::testing::TestClient) does not
     /// run [`on_startup`](Self::on_startup) or [`on_shutdown`](Self::on_shutdown).
     pub(crate) fn prepare(mut self) -> Self {
-        // This wrapper runs first even when other middleware returns early.
-        if let Some(config) = self.security_headers.take() {
-            self.middlewares.prepend(SecurityHeadersMiddleware::new(config));
-        }
         self.state = self.state.with(crate::error::ErrorConfig {
             use_rfc7807: self.rfc7807_errors,
             base_uri: self.rfc7807_base_uri.clone(),
@@ -1128,6 +1124,12 @@ impl Rapina {
         if self.telemetry_config.is_some() {
             self.middlewares
                 .prepend(crate::middleware::TraceContextMiddleware::new());
+        }
+
+        // Wrap all other middleware, including trace propagation and early responses.
+        // This wrapper runs first even when other middleware returns early.
+        if let Some(config) = self.security_headers.take() {
+            self.middlewares.prepend(SecurityHeadersMiddleware::new(config));
         }
 
         // Auto-discover routes from inventory (must run before auth middleware)
