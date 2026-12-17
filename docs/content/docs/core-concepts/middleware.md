@@ -179,7 +179,7 @@ let headers = SecurityHeadersConfig {
 Rapina::new().with_security_headers(headers)
 ```
 
-Configured headers overwrite the same headers from handlers. Register this middleware before middleware that can return early, so their error responses receive the headers too. Consider a CSP `frame-ancestors` directive for clients that support it; `X-Frame-Options` is retained for older clients.
+Configured headers overwrite matching headers from handlers. Security headers wrap the middleware stack regardless of builder registration order, including early error responses. Consider a CSP `frame-ancestors` directive for clients that support it; `X-Frame-Options` is retained for older clients.
 
 ---
 
