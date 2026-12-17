@@ -160,7 +160,6 @@ impl MiddlewareStack {
     }
 
     /// Inserts a middleware at the front of the stack so it runs first.
-    #[cfg(feature = "otel")]
     pub(crate) fn prepend<M: Middleware>(&mut self, middleware: M) {
         self.middlewares.insert(0, Arc::new(middleware));
     }
