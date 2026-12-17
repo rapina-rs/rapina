@@ -807,8 +807,8 @@ async fn test_tower_concurrency_limit_integration() {
 async fn security_headers_cover_success_and_short_circuit_responses() {
     let app = Rapina::new()
         .with_introspection(false)
-        .with_security_headers(SecurityHeadersConfig::default())
         .middleware(BodyLimitMiddleware::new(1))
+        .with_security_headers(SecurityHeadersConfig::default())
         .router(Router::new().route(http::Method::POST, "/upload", |_, _, _| async {
             "ok"
         }));
