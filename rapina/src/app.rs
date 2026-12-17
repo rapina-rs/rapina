@@ -63,6 +63,8 @@ pub struct Rapina {
     pub(crate) state: AppState,
     /// The middleware stack.
     pub(crate) middlewares: MiddlewareStack,
+    /// Deferred response headers, placed outside all other middleware during preparation.
+    security_headers: Option<SecurityHeadersConfig>,
     /// Whether introspection is enabled.
     pub(crate) introspection: bool,
     /// Whether health check endpoint is enabled
@@ -160,6 +162,7 @@ impl Rapina {
             router: Router::new(),
             state: AppState::new(),
             middlewares: MiddlewareStack::new(),
+            security_headers: None,
             introspection: cfg!(debug_assertions),
             health_check: false,
             health_registry: HealthRegistry::new(),
@@ -375,9 +378,9 @@ impl Rapina {
     /// Adds opt-in security headers to responses.
     ///
     /// Configure CSP and HSTS for your own content and HTTPS deployment.
-    /// Register this before middleware that may return early.
+    /// Headers cover responses from middleware regardless of registration order.
     pub fn with_security_headers(mut self, config: SecurityHeadersConfig) -> Self {
-        self.middlewares.add(SecurityHeadersMiddleware::new(config));
+        self.security_headers = Some(config);
         self
     }
 
@@ -1110,6 +1113,10 @@ impl Rapina {
     /// hooks are the exception: [`TestClient`](crate::testing::TestClient) does not
     /// run [`on_startup`](Self::on_startup) or [`on_shutdown`](Self::on_shutdown).
     pub(crate) fn prepare(mut self) -> Self {
+        // This wrapper runs first even when other middleware returns early.
+        if let Some(config) = self.security_headers.take() {
+            self.middlewares.prepend(SecurityHeadersMiddleware::new(config));
+        }
         self.state = self.state.with(crate::error::ErrorConfig {
             use_rfc7807: self.rfc7807_errors,
             base_uri: self.rfc7807_base_uri.clone(),
