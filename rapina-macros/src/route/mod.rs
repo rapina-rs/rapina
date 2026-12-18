@@ -131,7 +131,7 @@ fn route_macro_core(
     let response_schema_impl = if let syn::ReturnType::Type(_, return_type) = &func.sig.output {
         if let Some(inner_type) = extract_json_inner_type(return_type) {
             quote! {
-                fn response_schema() -> Option<serde_json::Value> {
+                fn response_schema() -> Option<rapina::serde_json::Value> {
                     Some(rapina::openapi_schema_for::<#inner_type>())
                 }
             }
@@ -152,7 +152,7 @@ fn route_macro_core(
                 let required = meta.required;
                 (
                     quote! {
-                        fn request_schema() -> Option<serde_json::Value> {
+                        fn request_schema() -> Option<rapina::serde_json::Value> {
                             Some(rapina::openapi_schema_for::<#inner_type>())
                         }
                     },
@@ -656,6 +656,29 @@ mod tests {
         assert!(output_str.contains("fn error_responses"));
         assert!(output_str.contains("DocumentedError"));
         assert!(output_str.contains("UserError"));
+    }
+
+    #[test]
+    fn test_json_schemas_use_rapina_serde_json() {
+        let path = quote!("/users");
+        let input = quote! {
+            async fn create_user(body: Json<CreateUserRequest>) -> Json<UserResponse> {
+                Json(UserResponse { id: 1 })
+            }
+        };
+
+        let output = route_macro_core("POST", path, input);
+        let output_str = output.to_string();
+
+        assert!(
+            output_str.contains("fn request_schema () -> Option < rapina :: serde_json :: Value >")
+        );
+        assert!(
+            output_str
+                .contains("fn response_schema () -> Option < rapina :: serde_json :: Value >")
+        );
+        let without_reexport = output_str.replace("rapina :: serde_json ::", "");
+        assert!(!without_reexport.contains("serde_json ::"));
     }
 
     #[test]
