@@ -1118,17 +1118,19 @@ impl Rapina {
             base_uri: self.rfc7807_base_uri.clone(),
         });
 
+        // Apply security headers to downstream middleware, including early responses,
+        // while keeping trace context outermost.
+        if let Some(config) = self.security_headers.take() {
+            self.middlewares
+                .prepend(SecurityHeadersMiddleware::new(config));
+        }
+
         // Trace context propagation wraps the remaining application layers so the
         // request span carries the parent extracted from incoming headers.
         #[cfg(feature = "otel")]
         if self.telemetry_config.is_some() {
             self.middlewares
                 .prepend(crate::middleware::TraceContextMiddleware::new());
-        }
-
-        // Wrap trace propagation and all other middleware, including early responses.
-        if let Some(config) = self.security_headers.take() {
-            self.middlewares.prepend(SecurityHeadersMiddleware::new(config));
         }
 
         // Auto-discover routes from inventory (must run before auth middleware)
