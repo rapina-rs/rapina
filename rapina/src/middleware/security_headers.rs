@@ -71,7 +71,10 @@ impl Middleware for SecurityHeadersMiddleware {
                 ("x-content-type-options", &config.content_type_options),
                 ("x-frame-options", &config.frame_options),
                 ("referrer-policy", &config.referrer_policy),
-                ("strict-transport-security", &config.strict_transport_security),
+                (
+                    "strict-transport-security",
+                    &config.strict_transport_security,
+                ),
                 ("content-security-policy", &config.content_security_policy),
                 ("permissions-policy", &config.permissions_policy),
             ] {
