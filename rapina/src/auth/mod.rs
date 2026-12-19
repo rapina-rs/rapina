@@ -179,10 +179,16 @@ impl AuthConfig {
 
     /// Loads configuration from environment variables.
     ///
-    /// Required: `JWT_SECRET`
+    /// Required: `JWT_SECRET` must be set and non-empty
     /// Optional: `JWT_EXPIRATION` (default: 3600 seconds)
     pub fn from_env() -> Result<Self, crate::config::ConfigError> {
         let secret = crate::config::get_env("JWT_SECRET")?;
+        if secret.trim().is_empty() {
+            return Err(crate::config::ConfigError::Invalid {
+                key: "JWT_SECRET".to_string(),
+                value: secret,
+            });
+        }
         let expiration = crate::config::get_env_parsed_or("JWT_EXPIRATION", 3600);
         Ok(Self { secret, expiration })
     }
@@ -342,6 +348,56 @@ mod tests {
             .encode(&claims)
             .unwrap();
         assert_eq!(config.decode(&token).unwrap_err().status(), 500);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_auth_config_from_env_rejects_empty_secret() {
+        unsafe {
+            std::env::set_var("JWT_SECRET", "");
+        }
+        match AuthConfig::from_env() {
+            Ok(_) => panic!("expected ConfigError::Invalid, got Ok"),
+            Err(crate::config::ConfigError::Invalid { key, value }) => {
+                assert_eq!(key, "JWT_SECRET");
+                assert_eq!(value, "");
+            }
+            Err(other) => panic!("expected ConfigError::Invalid, got {other}"),
+        }
+        unsafe {
+            std::env::remove_var("JWT_SECRET");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_auth_config_from_env_rejects_whitespace_secret() {
+        unsafe {
+            std::env::set_var("JWT_SECRET", "   ");
+        }
+        match AuthConfig::from_env() {
+            Ok(_) => panic!("expected ConfigError::Invalid, got Ok"),
+            Err(crate::config::ConfigError::Invalid { key, value }) => {
+                assert_eq!(key, "JWT_SECRET");
+                assert_eq!(value, "   ");
+            }
+            Err(other) => panic!("expected ConfigError::Invalid, got {other}"),
+        }
+        unsafe {
+            std::env::remove_var("JWT_SECRET");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_auth_config_from_env_accepts_secret() {
+        unsafe {
+            std::env::set_var("JWT_SECRET", "secret");
+        }
+        assert!(AuthConfig::from_env().is_ok());
+        unsafe {
+            std::env::remove_var("JWT_SECRET");
+        }
     }
 
     #[test]
