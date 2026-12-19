@@ -13,8 +13,8 @@ use crate::metrics::{MetricsMiddleware, MetricsRegistry, metrics_handler};
 #[cfg(feature = "compression")]
 use crate::middleware::{CompressionConfig, CompressionMiddleware};
 use crate::middleware::{
-    CorsConfig, CorsMiddleware, Middleware, MiddlewareStack, RequestLogConfig, RequestLogMiddleware,
-    SecurityHeadersConfig, SecurityHeadersMiddleware,
+    CorsConfig, CorsMiddleware, Middleware, MiddlewareStack, RequestLogConfig,
+    RequestLogMiddleware, SecurityHeadersConfig, SecurityHeadersMiddleware,
 };
 #[cfg(feature = "rate-limit")]
 use crate::middleware::{RateLimitConfig, RateLimitMiddleware};
