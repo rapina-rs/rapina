@@ -809,22 +809,28 @@ async fn security_headers_cover_success_and_short_circuit_responses() {
         .with_introspection(false)
         .middleware(BodyLimitMiddleware::new(1))
         .with_security_headers(SecurityHeadersConfig::default())
-        .router(Router::new().route(http::Method::POST, "/upload", |_, _, _| async {
-            "ok"
-        }));
+        .router(Router::new().route(http::Method::POST, "/upload", |_, _, _| async { "ok" }));
 
     let client = TestClient::new(app).await;
     for response in [
         client.get("/missing").send().await,
         client.post("/upload").body("too long").send().await,
     ] {
-        assert_eq!(response.headers().get("x-content-type-options").unwrap(), "nosniff");
+        assert_eq!(
+            response.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
         assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
         assert_eq!(
             response.headers().get("referrer-policy").unwrap(),
             "strict-origin-when-cross-origin"
         );
-        assert!(response.headers().get("strict-transport-security").is_none());
+        assert!(
+            response
+                .headers()
+                .get("strict-transport-security")
+                .is_none()
+        );
         assert!(response.headers().get("content-security-policy").is_none());
     }
 }
@@ -843,9 +849,7 @@ async fn security_headers_support_explicit_application_policies() {
     let app = Rapina::new()
         .with_introspection(false)
         .with_security_headers(config)
-        .router(Router::new().route(http::Method::GET, "/", |_, _, _| async {
-            "ok"
-        }));
+        .router(Router::new().route(http::Method::GET, "/", |_, _, _| async { "ok" }));
 
     let client = TestClient::new(app).await;
     let response = client.get("/").send().await;
