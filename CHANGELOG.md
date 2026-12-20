@@ -11,6 +11,9 @@ This file is complete from 0.10.0 onward. Earlier releases are described in thei
 
 ## [Unreleased]
 
+### Added
+- [HTTP benchmarks against axum](benchmarks/http/README.md) cover plaintext, JSON, path extraction and JSON echo (#856).
+
 ### Changed
 - With `jsonwebtoken` 12, `AuthConfig` now returns HTTP 500 when signing or verifying a token with an empty `JWT_SECRET` (#898).
 - `AuthConfig::from_env` now rejects an empty `JWT_SECRET`.

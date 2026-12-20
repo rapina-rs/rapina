@@ -1,5 +1,6 @@
 **/target
 Cargo.lock
+!/benchmarks/http/Cargo.lock
 
 # macOS
 .DS_Store
