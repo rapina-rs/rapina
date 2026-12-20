@@ -29,16 +29,8 @@ ignore = [
     "RUSTSEC-2023-0071",
     # protobuf: stack overflow - locked by prometheus v0.13 depending on protobuf v2
     "RUSTSEC-2024-0437",
-    # crypto-bigint: timing variability in constant-time ops - needs >=0.7.6, locked by
-    # jsonwebtoken v11 -> p256/p384 -> elliptic-curve v0.13, which pins crypto-bigint 0.5
-    "RUSTSEC-2026-0387",
     # chrono: unmaintained, no safe upgrade. Direct dep of rapina-cli.
     "RUSTSEC-2026-0543",
-    # curve25519-dalek: AVX-512 backend gives wrong scalar multiplication results. No fixed 4.x
-    # release, locked by jsonwebtoken v11 -> ed25519-dalek 2.x (curve25519-dalek ^4). Only hits
-    # nightly builds running on AVX-512 CPUs, and the worst case is a valid EdDSA signature
-    # under an attacker-chosen key failing to verify. JWT keys come from the app, not the token.
-    "RUSTSEC-2026-0620",
 ]
 
 [sources]
