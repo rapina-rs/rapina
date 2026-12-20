@@ -287,6 +287,22 @@ mod tests {
         assert!(result.is_ok());
     }
 
+    #[test]
+    fn test_jsonwebtoken_new_rejects_tampered_signature() {
+        let jwks: JwkSet = serde_json::from_str(AUTH0_SAMPLE_JWKS).unwrap();
+        let mut validation = jwt::default_validation();
+        validation.set_audience(&[TEST_AUDIENCE]);
+        validation.validate_exp = false;
+
+        let (signed_data, signature) = TEST_TOKEN.rsplit_once('.').unwrap();
+        let first = if signature.starts_with('A') { 'B' } else { 'A' };
+        let tampered = format!("{signed_data}.{first}{}", &signature[1..]);
+
+        let error =
+            JsonWebToken::<DefaultClaims>::new(jwks, Some(&validation), tampered).unwrap_err();
+        assert_eq!(error.status(), 401);
+    }
+
     #[tokio::test]
     async fn test_jsonwebtoken_extractor_bad_token() {
         let (parts, _) = TestRequest::get("/")
