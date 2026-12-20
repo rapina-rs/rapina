@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Routine dependency-only updates are intentionally omitted unless they change user-facing behavior, APIs, generated output, security posture, or supported platforms.
 
+This file is complete from 0.10.0 onward. Earlier releases are described in their [GitHub release notes](https://github.com/rapina-rs/rapina/releases).
+
 ## [Unreleased]
 
 ### Changed
