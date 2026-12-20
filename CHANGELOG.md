@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Routine dependency-only updates are intentionally omitted unless they change user-facing behavior, APIs, generated output, security posture, or supported platforms.
 
+This file is complete from 0.10.0 onward. Earlier releases are described in their [GitHub release notes](https://github.com/rapina-rs/rapina/releases).
+
 ## [Unreleased]
 
 ### Changed
@@ -18,6 +20,7 @@ Routine dependency-only updates are intentionally omitted unless they change use
 - **Route macros report spanned compile errors**: bad input to `#[get]`, `#[post]`, `#[put]`, `#[patch]` or `#[delete]`, to their `#[cache]`, `#[errors]`, `#[public]` and `#[header]` attributes, or a handler with a `self` receiver, used to panic, which showed up as `custom attribute panicked`. They now return a `syn::Error` on the offending token (#840).
 
 ### Fixed
+- **Route macros no longer need a direct `serde_json` dependency**: the generated schema methods named `serde_json::Value`, so a handler that took or returned JSON failed to compile unless the project depended on `serde_json` itself. They now go through `rapina::serde_json` (#916).
 - **`rapina add resource` and `rapina import` wire `mod entity;`**: both write `src/entity.rs` and handlers that use `crate::entity`, but only added the resource modules to `src/main.rs`, so the project stopped compiling. They now add `mod entity;` too, once, and a module already declared as `pub mod` is no longer declared a second time (#905).
 - **`rapina new --db` builds out of the box**: the rest-api and auth templates now write an empty `src/migrations/mod.rs` next to `src/bin/rapina_migrate.rs`, which includes it, so `cargo build` no longer fails on the migrate binary of a fresh project. `rapina add resource` adds its migrations to that list (#906).
 - **A job run that outlived its lease can no longer settle the job**: the success, retry and failure writes only checked `status = 'running'`, so after the reaper took a job back and another worker claimed it, the first run could still mark the job `completed` while the second was in progress, or bump `attempts` against the second run's budget, and the second run's own result was then dropped. Those writes now also match the `attempts` value the job was claimed at, which every path back to `pending` increments, so a stale run changes nothing and logs a `warn` instead (#903).
