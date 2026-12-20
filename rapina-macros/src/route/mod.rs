@@ -85,24 +85,44 @@ fn route_macro_core(
     attr: proc_macro2::TokenStream,
     item: proc_macro2::TokenStream,
 ) -> proc_macro2::TokenStream {
-    let route_attr: RouteAttr = syn::parse2(attr).expect("expected path as string literal");
+    route_macro_impl(method, attr, item).unwrap_or_else(syn::Error::into_compile_error)
+}
+
+fn route_macro_impl(
+    method: &str,
+    attr: proc_macro2::TokenStream,
+    item: proc_macro2::TokenStream,
+) -> syn::Result<proc_macro2::TokenStream> {
+    let route_attr: RouteAttr = syn::parse2(attr)?;
     let path_str = if let Some(ref group) = route_attr.group {
         let g = group.value();
-        assert!(
-            g.starts_with('/'),
-            "group prefix must start with `/`, got: {g:?}"
-        );
+        if !g.starts_with('/') {
+            return Err(syn::Error::new_spanned(
+                group,
+                format!("group prefix must start with `/`, got: {g:?}"),
+            ));
+        }
         join_paths(&g, &route_attr.path.value())
     } else {
         route_attr.path.value()
     };
-    let mut func: ItemFn = syn::parse2(item).expect("expected function");
+    let mut func: ItemFn = syn::parse2(item.clone())
+        .map_err(|_| syn::Error::new_spanned(item, "expected function"))?;
+
+    for input in &func.sig.inputs {
+        if let FnArg::Receiver(receiver) = input {
+            return Err(syn::Error::new_spanned(
+                receiver,
+                "route handlers must be free functions; `self` is not supported",
+            ));
+        }
+    }
 
     let func_name = &func.sig.ident;
     let func_name_str = func_name.to_string();
     let func_vis = &func.vis;
 
-    let is_public = extract_public_attr(&mut func.attrs);
+    let is_public = extract_public_attr(&mut func.attrs)?;
 
     // Resolve description: explicit attr wins, then first rustdoc line, then None
     let description_value: Option<String> = route_attr
@@ -112,10 +132,10 @@ fn route_macro_core(
         .or_else(|| extract_doc_description(&func.attrs));
 
     // Extract #[errors(ErrorType)] attribute if present
-    let error_type = extract_errors_attr(&mut func.attrs);
+    let error_type = extract_errors_attr(&mut func.attrs)?;
 
     // Extract #[cache(ttl = N)] attribute if present
-    let cache_ttl = extract_cache_attr(&mut func.attrs);
+    let cache_ttl = extract_cache_attr(&mut func.attrs)?;
 
     let error_responses_impl = if let Some(err_type) = &error_type {
         quote! {
@@ -175,12 +195,10 @@ fn route_macro_core(
         };
 
     // Collect header params (also strips #[header("name")] attrs from inputs)
-    let header_params = match collect_header_params(&mut func.sig.inputs) {
-        Ok(p) => p,
-        Err(e) => return e.to_compile_error(),
-    };
+    let header_params = collect_header_params(&mut func.sig.inputs)?;
 
-    // Build an index: arg_idx → &HeaderParamMeta for O(1) lookup during codegen
+    // Build an index: arg_idx → &HeaderParamMeta for O(1) lookup during codegen.
+    // header_by_arg is built from the same header_params indices the lookups below use.
     let header_by_arg: std::collections::HashMap<usize, &HeaderParamMeta> =
         header_params.iter().map(|p| (p.arg_idx, p)).collect();
 
@@ -301,7 +319,9 @@ fn route_macro_core(
                         &format!("__rapina_arg_{}", i),
                         proc_macro2::Span::call_site(),
                     );
-                    let meta = header_by_arg.get(&i).expect("all_headers: missing meta");
+                    let Some(meta) = header_by_arg.get(&i) else {
+                        unreachable!("all_headers: missing meta")
+                    };
                     header_extractions.push(gen_header_extraction(
                         &meta.inner_type,
                         meta.required,
@@ -332,7 +352,9 @@ fn route_macro_core(
                         proc_macro2::Span::call_site(),
                     );
                     if detect_header_type(arg_type).is_some() {
-                        let meta = header_by_arg.get(&i).expect("mixed: missing meta");
+                        let Some(meta) = header_by_arg.get(&i) else {
+                            unreachable!("mixed: missing meta")
+                        };
                         parts_extractions.push(gen_header_extraction(
                             &meta.inner_type,
                             meta.required,
@@ -362,9 +384,9 @@ fn route_macro_core(
                     proc_macro2::Span::call_site(),
                 );
                 if detect_header_type(arg_type).is_some() {
-                    let meta = header_by_arg
-                        .get(&last_idx)
-                        .expect("last arg: missing meta");
+                    let Some(meta) = header_by_arg.get(&last_idx) else {
+                        unreachable!("last arg: missing meta")
+                    };
                     let header_extr =
                         gen_header_extraction(&meta.inner_type, meta.required, &meta.name, &tmp);
                     quote! {
@@ -407,7 +429,7 @@ fn route_macro_core(
     );
 
     // Generate the struct, Handler impl, and inventory submission
-    quote! {
+    Ok(quote! {
         #[derive(Clone, Copy)]
         #[allow(non_camel_case_types)]
         #func_vis struct #func_name;
@@ -456,7 +478,7 @@ fn route_macro_core(
                 register: #register_fn_name,
             }
         }
-    }
+    })
 }
 
 #[cfg(test)]
@@ -597,12 +619,29 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "expected function")]
-    fn test_invalid_input_panics() {
+    fn test_invalid_input_is_compile_error() {
         let path = quote!("/");
         let invalid_input = quote! { not_a_function };
 
-        route_macro_core("GET", path, invalid_input);
+        let output = route_macro_core("GET", path, invalid_input).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("expected function"));
+    }
+
+    #[test]
+    fn test_receiver_is_compile_error() {
+        let path = quote!("/");
+        let input = quote! {
+            async fn handler(&self) -> &'static str {
+                ""
+            }
+        };
+
+        let output = route_macro_core("GET", path, input).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("route handlers must be free functions"));
     }
 
     #[test]
@@ -990,7 +1029,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "#[public] takes no arguments")]
     fn test_public_attr_below_route_rejects_arguments() {
         let path = quote!("/health");
         let input = quote! {
@@ -1000,7 +1038,10 @@ mod tests {
             }
         };
 
-        route_macro_core("GET", path, input);
+        let output = route_macro_core("GET", path, input).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("#[public] takes no arguments"));
     }
 
     #[test]
@@ -1033,6 +1074,54 @@ mod tests {
         let output_str = output.to_string();
 
         assert!(!output_str.contains("x-rapina-cache-ttl"));
+    }
+
+    #[test]
+    fn test_cache_attr_unknown_key_is_compile_error() {
+        let path = quote!("/products");
+        let input = quote! {
+            #[cache(tll = 60)]
+            async fn list_products() -> &'static str {
+                "products"
+            }
+        };
+
+        let output = route_macro_core("GET", path, input).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("expected `ttl`"));
+    }
+
+    #[test]
+    fn test_errors_attr_non_type_is_compile_error() {
+        let path = quote!("/users");
+        let input = quote! {
+            #[errors(1)]
+            async fn get_user() -> &'static str {
+                "ok"
+            }
+        };
+
+        let output = route_macro_core("GET", path, input).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("expected #[errors(ErrorType)]"));
+    }
+
+    #[test]
+    fn test_header_attr_non_string_is_compile_error() {
+        let path = quote!("/users");
+        let input = quote! {
+            async fn handler(#[header(42)] x_request_id: Header<String>) -> &'static str {
+                "ok"
+            }
+        };
+
+        let output = route_macro_core("GET", path, input).to_string();
+
+        assert!(output.contains("compile_error"));
+        // The emitted string literal escapes the inner quotes of "name".
+        assert!(output.contains("expected #[header"));
     }
 
     #[test]
@@ -1102,7 +1191,6 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "group prefix must start with `/`")]
     fn test_group_prefix_must_start_with_slash() {
         let attr = quote!("/users", group = "api");
         let input = quote! {
@@ -1111,7 +1199,10 @@ mod tests {
             }
         };
 
-        route_macro_core("GET", attr, input);
+        let output = route_macro_core("GET", attr, input).to_string();
+
+        assert!(output.contains("compile_error"));
+        assert!(output.contains("group prefix must start with `/`"));
     }
 
     #[test]
