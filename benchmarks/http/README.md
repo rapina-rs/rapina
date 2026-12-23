@@ -39,28 +39,19 @@ Each column reports its own median across measured trials (mean of the two
 middle values for even counts), rounded to whole requests per second or
 microseconds. The latency columns summarize per-trial percentiles.
 
-The load generator and server share CPU resources on loopback. Repeat on an idle
-machine to assess variability. These small handlers do not predict performance
-for database-backed applications.
+Each cell shows the median followed by the observed minimum and maximum in brackets.
+With one trial the range has no information about run-to-run variability.
 
-## Measured results
+The runner sets `TOKIO_WORKER_THREADS=1` for oha by default (override with `THREADS`).
+It visits routes in table order for each server. Keep the settings, tool versions,
+source, and host comparable across runs. Each invocation creates a fresh directory
+under `TMPDIR` (default `/tmp`) or an existing `RESULTS_DIR`. Its path is printed
+to stderr. It contains environment and build details and the raw oha JSON for
+each warm-up and measured trial. Interrupted trials may leave incomplete files.
 
-One run with the defaults above, using Rapina source revision
-`e5e25db06b7a83d7c20a6377f5870a98d3560f11` and benchmark revision
-`914ad16a2dab421a8d93e82838c71e2289fbcd83`.
-
-- Apple M5 Max, 18 available cores, 64 GiB RAM, macOS 27.2 (arm64)
-- rustc 1.95.0-nightly (a33907a7a 2026-02-14), oha 1.17.0
-- Rapina 0.14.0, axum 0.8.9, Tokio 1.54.2, Hyper 1.13.1,
-  serde 1.0.230 and serde_json 1.0.157. See [Cargo.lock](Cargo.lock) for the full set.
-
-| Framework | Request | Requests/s | p50 (µs) | p99 (µs) |
-|---|---|---:|---:|---:|
-| rapina | GET /plaintext | 69368 | 509 | 3546 |
-| rapina | GET /json | 56545 | 595 | 5382 |
-| rapina | GET /users/42 | 71572 | 520 | 3677 |
-| rapina | POST /echo | 83373 | 488 | 2238 |
-| axum | GET /plaintext | 91193 | 446 | 1804 |
-| axum | GET /json | 58447 | 598 | 4505 |
-| axum | GET /users/42 | 40430 | 688 | 8600 |
-| axum | POST /echo | 56541 | 564 | 4760 |
+Loopback excludes real network latency and physical link behaviour. The client
+and server compete for CPU time, and scheduling, background work, and thermal
+changes during the fixed workload order can affect the measurements. Repeat
+the full sequence on an idle host and inspect the ranges. Small gaps between
+routes or frameworks may be noise. These workloads do not establish a route
+speed ranking or predict database-backed application performance.

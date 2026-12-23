@@ -3,7 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 die() { echo "$*" >&2; exit 1; }
-for tool in cargo oha curl jq; do
+export LC_ALL=C
+for tool in rustc cargo oha curl jq; do
     command -v "$tool" >/dev/null || die "Install $tool (see benchmarks/http/README.md)"
 done
 
@@ -16,11 +17,30 @@ concurrency=${CONCURRENCY:-50}
 for n in "$trials" "$concurrency"; do
     [[ $n =~ ^[1-9][0-9]*$ ]] || die "TRIALS and CONCURRENCY must be positive integers"
 done
+threads=${THREADS:-1}
+[[ $threads =~ ^[1-9][0-9]*$ ]] || die "THREADS must be a positive integer"
 addr=127.0.0.1:$port
 base=http://$addr
 payload='{"message":"Hello, World!"}'
 export CARGO_TARGET_DIR="$PWD/target"
 cargo build --manifest-path Cargo.toml --workspace --release --locked >&2
+
+results=$(mktemp -d "${RESULTS_DIR:-${TMPDIR:-/tmp}}/rapina-http.XXXXXXXX")
+echo "Results: $results" >&2
+{
+    uname -srm
+    getconf _NPROCESSORS_ONLN
+    rustc -Vv
+    cargo -V
+    oha --version
+    curl --version
+    jq --version
+    git rev-parse HEAD
+    git status --short --untracked-files=no
+    cksum Cargo.lock
+    echo "PORT=$port THREADS=$threads CONCURRENCY=$concurrency WARMUP=$warmup DURATION=$duration TRIALS=$trials"
+    echo "release --locked; rapina then axum; plaintext json users/42 echo"
+} > "$results/environment.txt"
 
 tmp=$(mktemp -d)
 server=
@@ -60,9 +80,9 @@ start() {
 }
 
 measure() {
-    local time=$1
-    shift
-    oha --no-tui --output-format json --http-version 1.1 -w -c "$concurrency" -z "$time" "$@" > "$tmp/run" &
+    local time=$1 output=$2
+    shift 2
+    TOKIO_WORKER_THREADS="$threads" oha --no-tui --output-format json --http-version 1.1 -w -c "$concurrency" -z "$time" "$@" > "$output" &
     load=$!
     wait "$load"
     load=
@@ -73,7 +93,7 @@ measure() {
         then [.summary.requestsPerSec, .latencyPercentiles.p50, .latencyPercentiles.p99]
              | if all(.[]; type == "number" and . > 0) then . else error("Missing or invalid metrics") end
         else error({statusCodeDistribution, errorDistribution} | tostring) end
-    ' "$tmp/run"
+    ' "$output"
 }
 
 benchmark() {
@@ -88,14 +108,16 @@ benchmark() {
     printf '%s' "$body" > "$tmp/expected"
     cmp "$tmp/expected" "$tmp/body" >&2 || die "Unexpected body"
 
-    measure "$warmup" -m "$method" "${args[@]}" >/dev/null
+    local prefix="$results/$app-${route##*/}"
+    measure "$warmup" "$prefix-warmup.json" -m "$method" "${args[@]}" >/dev/null
     for ((trial=0; trial<trials; trial++)); do
-        measure "$duration" -m "$method" "${args[@]}"
+        measure "$duration" "$prefix-trial-$((trial+1)).json" -m "$method" "${args[@]}"
     done > "$tmp/trials"
     jq -sr --arg app "$app" --arg request "$method $route" '
         def median: sort | length as $n | (.[($n/2 | floor)] + .[(($n-1)/2 | floor)]) / 2;
-        transpose | map(median) |
-        "| \($app) | \($request) | \(.[0]|round) | \(.[1]*1000000|round) | \(.[2]*1000000|round) |"
+        def spread($scale): map(. * $scale) | [median, min, max] | map(round) |
+            "\(.[0]) [\(.[1])–\(.[2])]";
+        transpose | "| \($app) | \($request) | \(.[0]|spread(1)) | \(.[1]|spread(1000000)) | \(.[2]|spread(1000000)) |"
     ' "$tmp/trials"
 }
 
