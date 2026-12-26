@@ -2,10 +2,10 @@
 title = "Upgrading to 0.15"
 description = "Moving a Rapina app to SeaORM 2.0 and Rust 1.94"
 weight = 2
-date = 2026-12-14
+date = 2026-12-26
 +++
 
-Rapina 0.15 moves the `database` feature from SeaORM 1.x to SeaORM 2.0 and raises the minimum supported Rust version to 1.94. Most apps only need the first two steps below. The rest apply if your code builds raw SQL statements, matches on the database backend, uses `BigDecimal` columns, or runs on SQLite.
+Rapina 0.15 moves the `database` feature from SeaORM 1.x to SeaORM 2.0 and raises the minimum supported Rust version to 1.94. Most apps only need the first two steps below. The rest apply if your code builds raw SQL statements, matches on the database backend, uses `BigDecimal` columns, runs on SQLite, or reads `JWT_SECRET` from an environment that may leave it empty.
 
 ## Who needs to change code
 
@@ -135,6 +135,10 @@ sqlite3 --version
 ## 8. `rapina import` reads SQLite `REAL` as `f64`
 
 `rapina import database` on SQLite now maps `REAL` columns to `f64` instead of `Decimal`. `INT` and `INTEGER` columns still import as `i32`. Nothing changes in code you already generated, but if you run the import again over an existing project, code that treated those fields as `Decimal` needs updating.
+
+## 9. An empty `JWT_SECRET` is rejected
+
+Rapina 0.15 moves to `jsonwebtoken` 12, which refuses to sign or verify with an empty key. `AuthConfig::from_env` now returns an error when `JWT_SECRET` is empty or only whitespace, so an app that used to boot with a blank secret now fails at startup instead of issuing tokens anyone can forge. An `AuthConfig` built by hand with an empty secret answers HTTP 500 when it signs or verifies a token. Set a real secret in every environment, including tests and CI.
 
 ## Further reading
 
