@@ -6,7 +6,8 @@ use rapina::middleware::CompressionConfig;
 #[cfg(feature = "tower")]
 use rapina::middleware::TowerLayerMiddleware;
 use rapina::middleware::{
-    BodyLimitMiddleware, CorsConfig, TRACE_ID_HEADER, TimeoutMiddleware, TraceIdMiddleware,
+    BodyLimitMiddleware, CorsConfig, SecurityHeadersConfig, TRACE_ID_HEADER, TimeoutMiddleware,
+    TraceIdMiddleware,
 };
 #[cfg(feature = "rate-limit")]
 use rapina::middleware::{RateLimitConfig, RateLimitMiddleware};
@@ -800,4 +801,70 @@ async fn test_tower_concurrency_limit_integration() {
     assert_eq!(r1.status(), StatusCode::OK);
     assert_eq!(r2.status(), StatusCode::OK);
     assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn security_headers_cover_success_and_short_circuit_responses() {
+    let app = Rapina::new()
+        .with_introspection(false)
+        .middleware(BodyLimitMiddleware::new(1))
+        .with_security_headers(SecurityHeadersConfig::default())
+        .router(Router::new().route(http::Method::POST, "/upload", |_, _, _| async { "ok" }));
+
+    let client = TestClient::new(app).await;
+    for response in [
+        client.get("/missing").send().await,
+        client.post("/upload").body("too long").send().await,
+    ] {
+        assert_eq!(
+            response.headers().get("x-content-type-options").unwrap(),
+            "nosniff"
+        );
+        assert_eq!(response.headers().get("x-frame-options").unwrap(), "DENY");
+        assert_eq!(
+            response.headers().get("referrer-policy").unwrap(),
+            "strict-origin-when-cross-origin"
+        );
+        assert!(
+            response
+                .headers()
+                .get("strict-transport-security")
+                .is_none()
+        );
+        assert!(response.headers().get("content-security-policy").is_none());
+    }
+}
+
+#[tokio::test]
+async fn security_headers_support_explicit_application_policies() {
+    let config = SecurityHeadersConfig {
+        frame_options: None,
+        strict_transport_security: Some(http::HeaderValue::from_static("max-age=31536000")),
+        content_security_policy: Some(http::HeaderValue::from_static(
+            "default-src 'self'; frame-ancestors 'none'",
+        )),
+        permissions_policy: Some(http::HeaderValue::from_static("camera=(), microphone=()")),
+        ..SecurityHeadersConfig::default()
+    };
+    let app = Rapina::new()
+        .with_introspection(false)
+        .with_security_headers(config)
+        .router(Router::new().route(http::Method::GET, "/", |_, _, _| async { "ok" }));
+
+    let client = TestClient::new(app).await;
+    let response = client.get("/").send().await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(response.headers().get("x-frame-options").is_none());
+    assert_eq!(
+        response.headers().get("strict-transport-security").unwrap(),
+        "max-age=31536000"
+    );
+    assert_eq!(
+        response.headers().get("content-security-policy").unwrap(),
+        "default-src 'self'; frame-ancestors 'none'"
+    );
+    assert_eq!(
+        response.headers().get("permissions-policy").unwrap(),
+        "camera=(), microphone=()"
+    );
 }

@@ -47,13 +47,15 @@ pub(crate) struct HeaderParamMeta {
 /// Extract `#[header("name")]` attribute from a parameter's attribute list.
 ///
 /// Returns the explicit header name if present, removing the attribute.
-fn extract_header_attr(attrs: &mut Vec<syn::Attribute>) -> Option<String> {
-    let idx = attrs
-        .iter()
-        .position(|attr| attr.path().is_ident("header"))?;
+fn extract_header_attr(attrs: &mut Vec<syn::Attribute>) -> syn::Result<Option<String>> {
+    let Some(idx) = attrs.iter().position(|attr| attr.path().is_ident("header")) else {
+        return Ok(None);
+    };
     let attr = attrs.remove(idx);
-    let lit: LitStr = attr.parse_args().expect("expected #[header(\"name\")]");
-    Some(lit.value())
+    let lit: LitStr = attr
+        .parse_args()
+        .map_err(|_| syn::Error::new_spanned(&attr, "expected #[header(\"name\")]"))?;
+    Ok(Some(lit.value()))
 }
 
 /// Detect if `ty` is `Header<T>` (required) or `Option<Header<T>>` (optional).
@@ -123,7 +125,7 @@ pub(crate) fn collect_header_params(
         };
 
         // Check for explicit #[header("name")] override on the parameter
-        let explicit_name = extract_header_attr(&mut pat_type.attrs);
+        let explicit_name = extract_header_attr(&mut pat_type.attrs)?;
 
         // Derive header name from snake_case param name, or use explicit override.
         let name = if let Some(n) = explicit_name {
@@ -257,6 +259,19 @@ mod tests {
         assert_eq!(params[1].arg_idx, 2);
         assert!(!params[1].required);
         assert_eq!(params[1].name, "tenant");
+    }
+
+    #[test]
+    fn header_attr_non_string_is_an_error() {
+        let mut inputs = inputs_of(syn::parse_quote! {
+            async fn handler(#[header(42)] x_request_id: Header<String>) {}
+        });
+
+        let Err(err) = collect_header_params(&mut inputs) else {
+            panic!("non-string #[header] argument should be an error");
+        };
+
+        assert!(err.to_string().contains("expected #[header(\"name\")]"));
     }
 
     #[test]

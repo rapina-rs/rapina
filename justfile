@@ -9,21 +9,9 @@ export PATH := env_var("HOME") + "/.cargo/bin:" + env_var_or_default("PATH", "")
 default:
     @just --list
 
-# Docs/examples version pins match crate version (same check as CI)
+# Pinned versions agree: docs/examples crate version, MSRV, route harness lockfile (same check as CI)
 version-check:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    VERSION=$(grep '^version' rapina/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
-    MINOR="${VERSION%.*}"
-    BAD=$(grep -rn 'rapina = { version = "' docs/ rapina/examples/ --exclude-dir="blog" \
-      --include="*.md" --include="*.toml" \
-      | grep -v "\"$VERSION\"\|\"$MINOR\"\|\"\.\.\.\"" || true)
-    if [ -n "$BAD" ]; then
-      echo "Outdated version references found (expected $VERSION or $MINOR):"
-      echo "$BAD"
-      exit 1
-    fi
-    echo "version-check ok ($VERSION)"
+    scripts/check-pins.sh
 
 # Local CI Check job: version pins, fmt, clippy (all features), build, tests
 verify: version-check
@@ -76,8 +64,9 @@ release VERSION:
             -e "s/rapina = { version = \"[0-9][^\"]*\"/rapina = { version = \"{{VERSION}}\"/g" \
             -e "s/^rapina = \"[0-9][^\"]*\"/rapina = \"{{VERSION}}\"/g"
 
-    # Regenerate Cargo.lock
+    # Regenerate Cargo.lock, and the route harness lockfile that pins rapina by path
     cargo check --workspace
+    cargo update -w --manifest-path .claude/skills/verify-public-routes/harness/Cargo.toml
 
     # Refresh snapshots that embed the crate version (e.g. llms.txt footer)
     INSTA_UPDATE=always cargo test --locked -p rapina --lib introspection::llms
@@ -85,6 +74,7 @@ release VERSION:
     # Create branch, commit, push, open PR
     git checkout -b release_{{VERSION}}
     git add rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml Cargo.lock CHANGELOG.md
+    git add .claude/skills/verify-public-routes/harness/Cargo.lock
     git add docs/ rapina/examples/
     git add rapina/src/introspection/snapshots/
     git commit -m "Bump version to {{VERSION}}"

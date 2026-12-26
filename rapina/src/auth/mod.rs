@@ -179,10 +179,16 @@ impl AuthConfig {
 
     /// Loads configuration from environment variables.
     ///
-    /// Required: `JWT_SECRET`
+    /// Required: `JWT_SECRET` must be set and non-empty
     /// Optional: `JWT_EXPIRATION` (default: 3600 seconds)
     pub fn from_env() -> Result<Self, crate::config::ConfigError> {
         let secret = crate::config::get_env("JWT_SECRET")?;
+        if secret.trim().is_empty() {
+            return Err(crate::config::ConfigError::Invalid {
+                key: "JWT_SECRET".to_string(),
+                value: secret,
+            });
+        }
         let expiration = crate::config::get_env_parsed_or("JWT_EXPIRATION", 3600);
         Ok(Self { secret, expiration })
     }
@@ -194,28 +200,26 @@ impl AuthConfig {
 
     /// Encodes claims into a JWT token.
     pub fn encode(&self, claims: &Claims) -> Result<String, Error> {
-        encode(
-            &Header::default(),
-            claims,
-            &EncodingKey::from_secret(self.secret.as_bytes()),
-        )
-        .map_err(|e| Error::internal(format!("failed to encode token: {}", e)))
+        let key = EncodingKey::from_secret(self.secret.as_bytes())
+            .map_err(|_| Error::internal("invalid JWT secret configuration"))?;
+        encode(&Header::default(), claims, &key)
+            .map_err(|e| Error::internal(format!("failed to encode token: {}", e)))
     }
 
     /// Decodes and validates a JWT token.
     pub fn decode(&self, token: &str) -> Result<Claims, Error> {
-        let token_data = decode::<Claims>(
-            token,
-            &DecodingKey::from_secret(self.secret.as_bytes()),
-            &Validation::default(),
-        )
-        .map_err(|e| match e.kind() {
-            jsonwebtoken::errors::ErrorKind::ExpiredSignature => {
-                Error::unauthorized("token expired")
-            }
-            jsonwebtoken::errors::ErrorKind::InvalidToken => Error::unauthorized("invalid token"),
-            _ => Error::unauthorized(format!("token validation failed: {}", e)),
-        })?;
+        let key = DecodingKey::from_secret(self.secret.as_bytes())
+            .map_err(|_| Error::internal("invalid JWT secret configuration"))?;
+        let token_data =
+            decode::<Claims>(token, &key, &Validation::default()).map_err(|e| match e.kind() {
+                jsonwebtoken::errors::ErrorKind::ExpiredSignature => {
+                    Error::unauthorized("token expired")
+                }
+                jsonwebtoken::errors::ErrorKind::InvalidToken => {
+                    Error::unauthorized("invalid token")
+                }
+                _ => Error::unauthorized(format!("token validation failed: {}", e)),
+            })?;
 
         Ok(token_data.claims)
     }
@@ -301,7 +305,8 @@ mod tests {
         let claims = Claims::new("user456", 3600);
 
         let token = config.encode(&claims).unwrap();
-        assert!(!token.is_empty());
+        let header = jsonwebtoken::decode_header(&token).unwrap();
+        assert_eq!(header.alg, jsonwebtoken::Algorithm::HS256);
 
         let decoded = config.decode(&token).unwrap();
         assert_eq!(decoded.sub, "user456");
@@ -330,8 +335,69 @@ mod tests {
         let config2 = AuthConfig::new("secret2", 3600);
 
         let token = config1.create_token("user").unwrap();
-        let result = config2.decode(&token);
-        assert!(result.is_err());
+        assert_eq!(config2.decode(&token).unwrap_err().status(), 401);
+    }
+
+    #[test]
+    fn test_auth_config_empty_secret() {
+        let config = AuthConfig::new("", 3600);
+        let claims = Claims::new("user", 3600);
+        assert_eq!(config.encode(&claims).unwrap_err().status(), 500);
+
+        let token = AuthConfig::new("test-secret", 3600)
+            .encode(&claims)
+            .unwrap();
+        assert_eq!(config.decode(&token).unwrap_err().status(), 500);
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_auth_config_from_env_rejects_empty_secret() {
+        unsafe {
+            std::env::set_var("JWT_SECRET", "");
+        }
+        match AuthConfig::from_env() {
+            Ok(_) => panic!("expected ConfigError::Invalid, got Ok"),
+            Err(crate::config::ConfigError::Invalid { key, value }) => {
+                assert_eq!(key, "JWT_SECRET");
+                assert_eq!(value, "");
+            }
+            Err(other) => panic!("expected ConfigError::Invalid, got {other}"),
+        }
+        unsafe {
+            std::env::remove_var("JWT_SECRET");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_auth_config_from_env_rejects_whitespace_secret() {
+        unsafe {
+            std::env::set_var("JWT_SECRET", "   ");
+        }
+        match AuthConfig::from_env() {
+            Ok(_) => panic!("expected ConfigError::Invalid, got Ok"),
+            Err(crate::config::ConfigError::Invalid { key, value }) => {
+                assert_eq!(key, "JWT_SECRET");
+                assert_eq!(value, "   ");
+            }
+            Err(other) => panic!("expected ConfigError::Invalid, got {other}"),
+        }
+        unsafe {
+            std::env::remove_var("JWT_SECRET");
+        }
+    }
+
+    #[test]
+    #[serial_test::serial]
+    fn test_auth_config_from_env_accepts_secret() {
+        unsafe {
+            std::env::set_var("JWT_SECRET", "secret");
+        }
+        assert!(AuthConfig::from_env().is_ok());
+        unsafe {
+            std::env::remove_var("JWT_SECRET");
+        }
     }
 
     #[test]
