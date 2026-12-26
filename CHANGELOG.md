@@ -11,6 +11,8 @@ This file is complete from 0.10.0 onward. Earlier releases are described in thei
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-26
+
 ### Added
 - **Opt-in security response headers**: `Rapina::with_security_headers(SecurityHeadersConfig)` sets nosniff, frame denial and referrer policy by default. Applications can configure CSP, Permissions-Policy and HSTS for their content and HTTPS deployment (#857).
 - **Auth helpers on the test client**: every integration test against a protected route spelled out `AuthConfig::create_token` plus a hand-built `Authorization` header, so the setup ran longer than the assertion — and forgot the prefix often enough to read as a 401 bug. `TestRequestBuilder::bearer(&token)` sets the header, and `as_user(&auth, subject)` mints a token for that subject and sends it; `as_user` panics naming the subject if the token cannot be created, since that is a broken test rather than a case to assert on (#851).
@@ -199,7 +201,8 @@ This file is complete from 0.10.0 onward. Earlier releases are described in thei
 - Standardized error handling with `trace_id`
 - CLI (`rapina new`, `rapina dev`)
 
-[Unreleased]: https://github.com/rapina-rs/rapina/compare/v0.14.0...HEAD
+[Unreleased]: https://github.com/rapina-rs/rapina/compare/v0.15.0...HEAD
+[0.15.0]: https://github.com/rapina-rs/rapina/compare/v0.14.0...v0.15.0
 [0.14.0]: https://github.com/rapina-rs/rapina/compare/v0.13.1...v0.14.0
 [0.13.1]: https://github.com/rapina-rs/rapina/compare/v0.13.0...v0.13.1
 [0.13.0]: https://github.com/rapina-rs/rapina/compare/v0.12.0...v0.13.0
