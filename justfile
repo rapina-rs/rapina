@@ -1,13 +1,32 @@
 # rapina task runner — install just: https://github.com/casey/just
+# Agents and humans: `just verify` is the local gate that matches the CI Check job.
+#
+# Prefer rustup's cargo so rust-toolchain.toml (nightly-2026-02-15) wins over Homebrew.
+
+export PATH := env_var("HOME") + "/.cargo/bin:" + env_var_or_default("PATH", "")
 
 # List available recipes
 default:
     @just --list
 
-# Run all checks (fmt, clippy, tests)
-check:
+# Pinned versions agree: docs/examples crate version, MSRV, route harness lockfile (same check as CI)
+version-check:
+    scripts/check-pins.sh
+
+# Local CI Check job: version pins, fmt, clippy (all features), build, tests
+verify: version-check
     cargo fmt --all -- --check
     cargo clippy --all-targets --all-features -- -D warnings
+    cargo build --locked --all-targets
+    cargo test --locked --all
+
+# Alias — same as verify
+check: verify
+
+# Faster local loop (default features only). Not a substitute for verify/CI.
+verify-quick: version-check
+    cargo fmt --all -- --check
+    cargo clippy --all-targets -- -D warnings
     cargo test --locked --all
 
 # Run tests only

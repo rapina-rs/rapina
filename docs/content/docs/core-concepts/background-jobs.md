@@ -30,7 +30,7 @@ Enable one of Rapina's database features. Background jobs support PostgreSQL, My
 
 ```toml
 [dependencies]
-rapina = { version = "0.13.1", features = ["postgres"] }
+rapina = { version = "0.14.0", features = ["postgres"] }
 # Or use `features = ["mysql"]` or `features = ["sqlite"]`.
 ```
 
@@ -245,7 +245,7 @@ On completion the job moves to `completed` or `failed`.
 
 A worker that dies mid-job (crash, `SIGKILL`, power loss) leaves the row in `running` with a stale `locked_until`. On each poll cycle the worker reaps expired leases **in its own queue only**: jobs with retry budget left return to `pending` and are claimed again on the next cycle (immediately, with no backoff delay), with the crashed run counted toward `attempts` exactly like an errored run, and jobs past `max_retries` are marked `failed` with a lease-expired `last_error`. Recovery latency is bounded by `job_timeout + poll_interval`. A panicking handler does not stop the worker: the panic is caught, logged at `error` level, and processed through the same retry path as an error. Under `panic = abort` there is nothing to catch, the process dies and the job is recovered like any other crash.
 
-Size `job_timeout` for the batch's worst case, `batch_size` times your slowest handler, or keep batches small. You can also set both per queue with a [`QueueConfig`](#per-queue-overrides) so one slow queue does not force a long lease on the rest. The lease is stamped for the whole batch when it is claimed, but jobs run one at a time, so a job near the end of a large batch can start with its lease already gone and run a second time on another worker. There is no heartbeat to renew the lease mid-run.
+Size `job_timeout` for the batch's worst case, `batch_size` times your slowest handler, or keep batches small. You can also set both per queue with a [`QueueConfig`](#per-queue-overrides) so one slow queue does not force a long lease on the rest. The lease is stamped for the whole batch when it is claimed, but jobs run one at a time, so a job near the end of a large batch can start with its lease already gone and run a second time on another worker. There is no heartbeat to renew the lease mid-run. When a run does lose its lease, it can no longer write the job's outcome: its success or failure is discarded with a `warn` log, and only the run holding the current claim settles the job. The side effects of both runs still happen, so keep handlers idempotent.
 
 Failed jobs are retried according to the `retry_policy` set on the handler.
 
@@ -353,7 +353,7 @@ let parsed: JobStatus = "running".parse().unwrap();
 ```rust
 use rapina::database::{Db, DbError};
 use rapina::jobs::JobRow;
-use rapina::sea_orm::{ConnectionTrait, FromQueryResult, Statement};
+use rapina::sea_orm::{FromQueryResult, Statement};
 
 async fn failed_email_jobs(db: &Db) -> Result<Vec<JobRow>, DbError> {
     let rows = JobRow::find_by_statement(Statement::from_string(

@@ -1,8 +1,8 @@
 [package]
 name = "rapina"
-version = "0.13.1"
+version = "0.14.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.94"
 description = "A fast, type-safe web framework for Rust inspired by FastAPI"
 license = "MIT"
 repository = "https://github.com/rapina-rs/rapina"
@@ -57,7 +57,7 @@ dotenvy = "0.15.7"
 schemars = { version = "1.2.0", features = ["chrono04", "uuid1", "rust_decimal1"] }
 
 # JWT Authentication
-jsonwebtoken = { version = "11.0.0", features = ["rust_crypto"] }
+jsonwebtoken = { version = "12.0.0", features = ["rust_crypto"] }
 
 # JWKS (optional)
 hyper-rustls = { version = "0.27.9", optional = true, features = ["http1", "http2"] }
@@ -75,16 +75,16 @@ flate2 = { version = "1.1", optional = true }
 multer = { version = "3.0", optional = true }
 
 # Our macros
-rapina-macros = { version = "0.13.1", path = "../rapina-macros/" }
+rapina-macros = { version = "0.14.0", path = "../rapina-macros/" }
 
 # Auto-discovery
 inventory = "0.3"
 
 # Database (optional)
-sea-orm = { version = "1.1", optional = true, features = ["runtime-tokio-rustls"] }
+sea-orm = { version = "2.0.4", optional = true, features = ["runtime-tokio-rustls"] }
 
 # Database migration (optional)
-sea-orm-migration = { version = "1.1", optional = true, features = ["runtime-tokio-rustls"] }
+sea-orm-migration = { version = "2.0.4", optional = true, features = ["runtime-tokio-rustls"] }
 async-trait = { version = "0.1", optional = true }
 base64 = { version = "0.23", optional = true }
 
@@ -133,7 +133,7 @@ harness = false
 
 # Windows specific import for graceful shutdown tests
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
+windows-sys = { version = "0.101.0", features = ["Win32_System_Console"] }
 
 [[example]]
 name = "middleware"
@@ -163,6 +163,7 @@ metrics = ["prometheus"]
 otel = ["opentelemetry", "opentelemetry_sdk", "opentelemetry-otlp", "tracing-opentelemetry"]
 otel-tls = ["otel", "opentelemetry-otlp/tls-roots"]
 cache-redis = ["redis"]
+relay-redis = ["redis", "websocket"]
 multipart = ["multer"]
 tower = ["tower-service", "tower-layer"]
 websocket = ["hyper-tungstenite", "tokio-tungstenite"]

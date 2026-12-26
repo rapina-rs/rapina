@@ -165,6 +165,26 @@ pub fn write_migrate_bin(src_path: &Path) -> Result<(), String> {
     )
 }
 
+/// Write `src/migrations/mod.rs` with an empty migration list, for templates that write the migrate
+/// binary but ship no migration of their own. `src/bin/rapina_migrate.rs` includes this module, so
+/// without it the new project does not build. The closing brace stays on its own line, because
+/// `rapina add resource` inserts each new migration right before it.
+pub fn write_empty_migrations_mod(src_path: &Path) -> Result<(), String> {
+    let migrations_dir = src_path.join("migrations");
+    fs::create_dir_all(&migrations_dir)
+        .map_err(|e| format!("Failed to create src/migrations/: {e}"))?;
+    write_file(
+        &migrations_dir.join("mod.rs"),
+        &generate_empty_migrations_mod_rs(),
+        "src/migrations/mod.rs",
+    )
+}
+
+/// Content of an empty `src/migrations/mod.rs`.
+fn generate_empty_migrations_mod_rs() -> String {
+    "rapina::migrations! {\n}\n".to_string()
+}
+
 /// Generate the `.gitignore` extras for a given database type.
 /// Always includes `.env`. Adds `*.db` for SQLite.
 pub fn generate_gitignore_extras(db_type: Option<&DatabaseType>) -> Vec<&'static str> {
@@ -178,6 +198,27 @@ pub fn generate_gitignore_extras(db_type: Option<&DatabaseType>) -> Vec<&'static
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_empty_migrations_mod_takes_a_new_migration_inside_the_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("src");
+        std::fs::create_dir_all(&src).unwrap();
+        write_empty_migrations_mod(&src).unwrap();
+        let migrations = src.join("migrations");
+        assert_eq!(
+            std::fs::read_to_string(migrations.join("mod.rs")).unwrap(),
+            "rapina::migrations! {\n}\n"
+        );
+
+        // What `rapina add resource` does next: the migration lands inside the braces.
+        crate::commands::migrate::update_mod_rs(&migrations, "m20260101_000001_create_posts")
+            .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(migrations.join("mod.rs")).unwrap(),
+            "mod m20260101_000001_create_posts;\n\nrapina::migrations! {\n    m20260101_000001_create_posts,\n}\n"
+        );
+    }
 
     #[test]
     fn test_generate_migrate_bin_rs_content() {

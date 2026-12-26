@@ -57,12 +57,12 @@ pub fn detect_flags(cargo: &toml::Value) -> AgentsFlags {
 pub fn detect_flags_with_workspace(cargo: &toml::Value, member_dir: &Path) -> AgentsFlags {
     let mut features = read_member_features(cargo);
 
-    if member_inherits_rapina_from_workspace(cargo) {
-        if let Some(workspace_features) = workspace_rapina_features(member_dir) {
-            for feature in workspace_features {
-                if !features.contains(&feature) {
-                    features.push(feature);
-                }
+    if member_inherits_rapina_from_workspace(cargo)
+        && let Some(workspace_features) = workspace_rapina_features(member_dir)
+    {
+        for feature in workspace_features {
+            if !features.contains(&feature) {
+                features.push(feature);
             }
         }
     }
@@ -92,14 +92,12 @@ fn workspace_rapina_features(member_dir: &Path) -> Option<Vec<String>> {
     let mut dir = member_dir;
     loop {
         let candidate = dir.join("Cargo.toml");
-        if candidate.exists() {
-            if let Ok(content) = std::fs::read_to_string(&candidate) {
-                if let Ok(parsed) = toml::from_str::<toml::Value>(&content) {
-                    if parsed.get("workspace").is_some() {
-                        return Some(read_workspace_rapina_features(&parsed));
-                    }
-                }
-            }
+        if candidate.exists()
+            && let Ok(content) = std::fs::read_to_string(&candidate)
+            && let Ok(parsed) = toml::from_str::<toml::Value>(&content)
+            && parsed.get("workspace").is_some()
+        {
+            return Some(read_workspace_rapina_features(&parsed));
         }
         match dir.parent() {
             Some(parent) if parent != dir => dir = parent,

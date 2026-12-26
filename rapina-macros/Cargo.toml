@@ -1,8 +1,8 @@
 [package]
 name = "rapina-macros"
-version = "0.13.1"
+version = "0.14.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.94"
 description = "Procedural macros for the Rapina web framework"
 license = "MIT"
 repository = "https://github.com/rapina-rs/rapina"

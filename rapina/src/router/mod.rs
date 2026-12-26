@@ -448,10 +448,10 @@ impl Router {
     /// isolated from the async handler call and HTTP plumbing.
     #[doc(hidden)]
     pub fn resolve(&self, method: &Method, path: &str) -> Option<(usize, PathParams)> {
-        if let Some(ref static_map) = self.static_map {
-            if let Some(idx) = static_map.lookup(method, path) {
-                return Some((idx, PathParams::new()));
-            }
+        if let Some(ref static_map) = self.static_map
+            && let Some(idx) = static_map.lookup(method, path)
+        {
+            return Some((idx, PathParams::new()));
         }
         if let Some(ref trie) = self.trie {
             let mut params = PathParams::new();
@@ -507,11 +507,11 @@ impl Router {
     /// Handles an incoming request by matching it to a route.
     pub async fn handle(&self, req: Request<Incoming>, state: &Arc<AppState>) -> Response<BoxBody> {
         // Layer 1: O(1) static map — no allocation, no cloning.
-        if let Some(ref static_map) = self.static_map {
-            if let Some(idx) = static_map.lookup(req.method(), req.uri().path()) {
-                let route = &self.routes[idx].1;
-                return (route.handler)(req, PathParams::new(), state.clone()).await;
-            }
+        if let Some(ref static_map) = self.static_map
+            && let Some(idx) = static_map.lookup(req.method(), req.uri().path())
+        {
+            let route = &self.routes[idx].1;
+            return (route.handler)(req, PathParams::new(), state.clone()).await;
         }
 
         // Layer 2: radix trie for dynamic routes — no path allocation.

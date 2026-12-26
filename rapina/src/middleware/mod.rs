@@ -19,6 +19,7 @@ mod otel;
 #[cfg(feature = "rate-limit")]
 mod rate_limit;
 mod request_log;
+mod security_headers;
 mod timeout;
 #[cfg(feature = "tower")]
 mod tower;
@@ -33,6 +34,7 @@ pub use otel::TraceContextMiddleware;
 #[cfg(feature = "rate-limit")]
 pub use rate_limit::{KeyExtractor, RateLimitConfig, RateLimitMiddleware};
 pub use request_log::{RequestLogConfig, RequestLogMiddleware};
+pub use security_headers::{SecurityHeadersConfig, SecurityHeadersMiddleware};
 pub use timeout::TimeoutMiddleware;
 #[cfg(feature = "tower")]
 pub use tower::{RapinaService, TowerLayerMiddleware};
@@ -131,6 +133,14 @@ impl<'a> Next<'a> {
             self.router.handle(req, &self.state).await
         }
     }
+
+    /// Resolves the route pattern the router will serve this request with.
+    ///
+    /// Middleware may have rewritten the method or path before this call, so
+    /// the result can differ from a resolution made before the chain ran.
+    pub(crate) fn resolve_pattern(&self, req: &Request<Incoming>) -> Option<&str> {
+        self.router.resolve_pattern(req.method(), req.uri().path())
+    }
 }
 
 /// A stack of middleware to be executed in order.
@@ -150,7 +160,6 @@ impl MiddlewareStack {
     }
 
     /// Inserts a middleware at the front of the stack so it runs first.
-    #[cfg(feature = "otel")]
     pub(crate) fn prepend<M: Middleware>(&mut self, middleware: M) {
         self.middlewares.insert(0, Arc::new(middleware));
     }

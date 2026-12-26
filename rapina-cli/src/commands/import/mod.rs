@@ -118,6 +118,22 @@ fn map_mysql_type(col_type: &sea_schema::mysql::def::Type) -> ImportType {
     }
 }
 
+/// sea-schema reads every SQLite `INT` and `INTEGER` column as `BigInteger`,
+/// since SQLite stores them as 64 bit and SeaORM writes `integer` for both
+/// widths. The declared type is all that tells them apart, and `schema!` only
+/// takes `i32` or `Uuid` primary keys, so a declared `int` or `integer` maps
+/// to `i32` and `bigint` stays `i64`.
+#[cfg(feature = "import-sqlite")]
+fn map_sqlite_column(col_type: &sea_schema::sea_query::ColumnType, declared: &str) -> ImportType {
+    let base = declared.split('(').next().unwrap_or_default().trim();
+    if matches!(col_type, sea_schema::sea_query::ColumnType::BigInteger)
+        && (base.eq_ignore_ascii_case("int") || base.eq_ignore_ascii_case("integer"))
+    {
+        return ImportType::Standard(NormalizedType::I32);
+    }
+    map_sqlite_type(col_type)
+}
+
 #[cfg(feature = "import-sqlite")]
 fn map_sqlite_type(col_type: &sea_schema::sea_query::ColumnType) -> ImportType {
     use sea_schema::sea_query::ColumnType;
@@ -300,7 +316,7 @@ async fn introspect_sqlite(url: &str) -> Result<Vec<IntrospectedTable>, String> 
         .await
         .map_err(|e| format!("Failed to connect to SQLite: {}", e))?;
 
-    let discovery = sea_schema::sqlite::discovery::SchemaDiscovery::new(pool);
+    let discovery = sea_schema::sqlite::discovery::SchemaDiscovery::new(pool.clone());
     let schema: sea_schema::sqlite::def::Schema = discovery
         .discover()
         .await
@@ -308,6 +324,15 @@ async fn introspect_sqlite(url: &str) -> Result<Vec<IntrospectedTable>, String> 
 
     let mut tables = Vec::new();
     for table_def in schema.tables {
+        let declared: HashMap<String, String> =
+            sqlx::query_as("SELECT name, type FROM pragma_table_info(?)")
+                .bind(&table_def.name)
+                .fetch_all(&pool)
+                .await
+                .map_err(|e| format!("Failed to read columns of '{}': {}", table_def.name, e))?
+                .into_iter()
+                .collect();
+
         let pk_columns: Vec<String> = table_def
             .columns
             .iter()
@@ -323,7 +348,10 @@ async fn introspect_sqlite(url: &str) -> Result<Vec<IntrospectedTable>, String> 
             .iter()
             .map(|col| IntrospectedColumn {
                 name: col.name.clone(),
-                col_type: map_sqlite_type(&col.r#type),
+                col_type: map_sqlite_column(
+                    &col.r#type,
+                    declared.get(&col.name).map_or("", String::as_str),
+                ),
                 is_nullable: !col.not_null,
             })
             .collect();
@@ -362,10 +390,10 @@ fn filter_and_validate_tables(
         }
 
         // Apply user filter
-        if let Some(filter) = table_filter {
-            if !filter.iter().any(|f| f == &table.name) {
-                continue;
-            }
+        if let Some(filter) = table_filter
+            && !filter.iter().any(|f| f == &table.name)
+        {
+            continue;
         }
 
         // Must have a primary key
@@ -759,7 +787,7 @@ pub fn database(
 
     // Auto-wire mod declarations into src/main.rs
     let plural_names: Vec<&str> = imported.iter().map(|(name, _)| name.as_str()).collect();
-    if let Err(e) = codegen::wire_main_rs(&plural_names, Path::new(".")) {
+    if let Err(e) = codegen::wire_resource_modules(&plural_names, Path::new(".")) {
         eprintln!("  {} Could not auto-wire main.rs: {}", "!".yellow(), e);
     }
 
@@ -1363,6 +1391,34 @@ mod tests {
             map_sqlite_type(&ColumnType::Integer),
             ImportType::Standard(NormalizedType::I32)
         );
+    }
+
+    #[cfg(feature = "import-sqlite")]
+    #[tokio::test]
+    async fn test_introspect_sqlite_keeps_int_and_bigint_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let url = format!("sqlite://{}?mode=rwc", dir.path().join("t.db").display());
+        let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+        sqlx::query("CREATE TABLE things (id INTEGER PRIMARY KEY, a INT NOT NULL, b BIGINT NOT NULL, c REAL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool.close().await;
+
+        let tables = introspect_sqlite(&url).await.unwrap();
+        let things = tables.iter().find(|t| t.name == "things").unwrap();
+        let col = |name: &str| {
+            &things
+                .columns
+                .iter()
+                .find(|c| c.name == name)
+                .unwrap()
+                .col_type
+        };
+        assert_eq!(col("id"), &ImportType::Standard(NormalizedType::I32));
+        assert_eq!(col("a"), &ImportType::Standard(NormalizedType::I32));
+        assert_eq!(col("b"), &ImportType::Standard(NormalizedType::I64));
+        assert_eq!(col("c"), &ImportType::Standard(NormalizedType::F64));
     }
 
     #[cfg(feature = "import-mysql")]

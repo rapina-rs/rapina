@@ -3,7 +3,8 @@ use std::time::Duration;
 use sea_orm::{ConnectionTrait, DbBackend};
 use uuid::Uuid;
 
-use crate::jobs::backend::{Mysql, Postgres, Sqlite};
+use crate::jobs::backend::{Mysql, Postgres, Sqlite, unsupported};
+use crate::jobs::model::Lease;
 
 /// Controls how a failed job is retried.
 ///
@@ -121,53 +122,80 @@ fn exponential_delay(base: Duration, attempts: i32, job_id: Uuid) -> Duration {
     Duration::from_secs_f64(secs) + jitter(base, job_id)
 }
 
+/// What happened to a worker's final write for a job it claimed.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Settled {
+    /// The row still belonged to this lease and now holds the result.
+    Written,
+    /// The lease expired and the job moved on (reaped, and maybe claimed by
+    /// another worker), so the result was discarded.
+    LeaseLost,
+}
+
+impl Settled {
+    fn from_rows_affected(rows: u64) -> Self {
+        if rows == 0 {
+            Self::LeaseLost
+        } else {
+            Self::Written
+        }
+    }
+}
+
 /// Increments `attempts`, records `error`, and either reschedules the job as
 /// `pending` with a backoff delay or permanently marks it `failed`.
 ///
-/// `attempts` is the count from the DB row **before** this failure. The SQL
-/// increments it. If the new count is less than `max_retries`, the job is
-/// rescheduled; otherwise it is permanently failed.
+/// `lease.attempts` is the count from the DB row **before** this failure. The
+/// SQL increments it. If the new count is less than `max_retries`, the job is
+/// rescheduled; otherwise it is permanently failed. Nothing is written if the
+/// lease no longer matches the row.
 pub(crate) async fn apply_failure(
     db: &impl ConnectionTrait,
-    job_id: Uuid,
+    lease: Lease,
     error: &str,
-    attempts: i32,
     max_retries: i32,
     policy: &RetryPolicy,
-) -> Result<(), sea_orm::DbErr> {
-    let new_attempts = attempts + 1;
+) -> Result<Settled, sea_orm::DbErr> {
+    let new_attempts = lease.attempts + 1;
 
     let stmt = if new_attempts < max_retries {
-        let delay_secs = policy.backoff_delay(new_attempts, job_id).as_secs_f64();
+        let delay_secs = policy
+            .backoff_delay(new_attempts, lease.job_id)
+            .as_secs_f64();
         match db.get_database_backend() {
-            DbBackend::Postgres => Postgres::build_retry_stmt(job_id, error, delay_secs),
-            DbBackend::MySql => Mysql::build_retry_stmt(job_id, error, delay_secs),
-            DbBackend::Sqlite => Sqlite::build_retry_stmt(job_id, error, delay_secs),
+            DbBackend::Postgres => Postgres::build_retry_stmt(lease, error, delay_secs),
+            DbBackend::MySql => Mysql::build_retry_stmt(lease, error, delay_secs),
+            DbBackend::Sqlite => Sqlite::build_retry_stmt(lease, error, delay_secs),
+            other => return Err(unsupported(other)),
         }
     } else {
         match db.get_database_backend() {
-            DbBackend::Postgres => Postgres::build_fail_stmt(job_id, error),
-            DbBackend::MySql => Mysql::build_fail_stmt(job_id, error),
-            DbBackend::Sqlite => Sqlite::build_fail_stmt(job_id, error),
+            DbBackend::Postgres => Postgres::build_fail_stmt(lease, error),
+            DbBackend::MySql => Mysql::build_fail_stmt(lease, error),
+            DbBackend::Sqlite => Sqlite::build_fail_stmt(lease, error),
+            other => return Err(unsupported(other)),
         }
     };
 
-    db.execute(stmt).await?;
-    Ok(())
+    let result = db.execute_raw(stmt).await?;
+    Ok(Settled::from_rows_affected(result.rows_affected()))
 }
 
-/// Marks a job as successfully completed.
+/// Marks a job as successfully completed, unless the lease no longer matches
+/// the row.
 pub(crate) async fn apply_success(
     db: &impl ConnectionTrait,
-    job_id: Uuid,
-) -> Result<(), sea_orm::DbErr> {
+    lease: Lease,
+) -> Result<Settled, sea_orm::DbErr> {
     let stmt = match db.get_database_backend() {
-        DbBackend::Postgres => Postgres::build_success_stmt(job_id),
-        DbBackend::MySql => Mysql::build_success_stmt(job_id),
-        DbBackend::Sqlite => Sqlite::build_success_stmt(job_id),
+        DbBackend::Postgres => Postgres::build_success_stmt(lease),
+        DbBackend::MySql => Mysql::build_success_stmt(lease),
+        DbBackend::Sqlite => Sqlite::build_success_stmt(lease),
+        other => return Err(unsupported(other)),
     };
-    db.execute(stmt).await?;
-    Ok(())
+    let result = db.execute_raw(stmt).await?;
+    Ok(Settled::from_rows_affected(result.rows_affected()))
 }
 
 #[cfg(test)]

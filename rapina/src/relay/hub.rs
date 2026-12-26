@@ -172,7 +172,20 @@ async fn connection_loop(
 
                         // Subscribe first so the Join handler can push
                         // messages that the joining client will receive.
-                        let mut receiver = hub.backend.subscribe(&topic).await;
+                        let mut receiver = match hub.backend.subscribe(&topic).await {
+                            Ok(receiver) => receiver,
+                            Err(e) => {
+                                tracing::warn!(
+                                    error = %e,
+                                    topic = %topic,
+                                    "relay subscribe failed"
+                                );
+                                let json =
+                                    error_json(&format!("subscribe failed for {topic}: {e}"));
+                                ws_tx.send(Message::Text(json)).await.ok();
+                                continue;
+                            }
+                        };
                         let funnel = funnel_tx.clone();
 
                         let handle = tokio::spawn(async move {
@@ -405,5 +418,127 @@ impl FromRequestParts for Relay {
         Ok(Relay {
             hub: Arc::clone(hub),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::AtomicUsize;
+    use std::time::Duration;
+
+    use futures_util::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite;
+
+    use super::*;
+    use crate::app::Rapina;
+    use crate::relay::backend::{RelayFuture, TopicReceiver};
+    use crate::relay::protocol::ServerMessage;
+    use crate::router::Router;
+    use crate::testing::TestClient;
+
+    struct FailingSubscribeBackend {
+        subscribe_calls: Arc<AtomicUsize>,
+    }
+
+    impl RelayBackend for FailingSubscribeBackend {
+        fn push(&self, _topic: &str, _json: Arc<String>) -> RelayFuture<'_, Result<(), Error>> {
+            Box::pin(std::future::ready(Ok(())))
+        }
+
+        fn subscribe(&self, topic: &str) -> RelayFuture<'_, Result<Box<dyn TopicReceiver>, Error>> {
+            self.subscribe_calls.fetch_add(1, Ordering::SeqCst);
+            let msg = format!("backend unavailable for {topic}");
+            Box::pin(std::future::ready(Err(Error::internal(msg))))
+        }
+    }
+
+    static JOIN_CALLS: AtomicUsize = AtomicUsize::new(0);
+
+    fn failing_test_join_handler(
+        _event: RelayEvent,
+        _state: Arc<AppState>,
+        _user: Option<CurrentUser>,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), Error>> + Send>> {
+        JOIN_CALLS.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    static FAILING_TEST_CHANNEL: ChannelDescriptor = ChannelDescriptor {
+        pattern: "orders:*",
+        is_prefix: true,
+        match_prefix: "orders:",
+        handler_name: "failing_test_join_handler",
+        handle: failing_test_join_handler,
+    };
+
+    #[tokio::test]
+    async fn test_failed_subscribe_sends_error_and_allows_retry() {
+        JOIN_CALLS.store(0, Ordering::SeqCst);
+        let subscribe_calls = Arc::new(AtomicUsize::new(0));
+        let backend = FailingSubscribeBackend {
+            subscribe_calls: Arc::clone(&subscribe_calls),
+        };
+        let hub = Arc::new(RelayHub::new(
+            RelayConfig::default(),
+            Box::new(backend),
+            vec![&FAILING_TEST_CHANNEL],
+        ));
+
+        let app = Rapina::new()
+            .with_introspection(false)
+            .state(hub)
+            .router(Router::new().get_named("/ws", "relay_ws", RelayHub::ws_handler));
+
+        let client = TestClient::new(app).await;
+        let addr = client.addr();
+
+        let (ws, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .expect("websocket connect failed");
+        let (mut ws_tx, mut ws_rx) = ws.split();
+
+        let subscribe_frame = r#"{"type":"subscribe","topic":"orders:new"}"#;
+
+        ws_tx
+            .send(tungstenite::Message::Text(subscribe_frame.into()))
+            .await
+            .unwrap();
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws_rx.next())
+            .await
+            .expect("timed out waiting for first error frame")
+            .unwrap()
+            .unwrap();
+        let server_msg: ServerMessage = serde_json::from_str(&msg.into_text().unwrap()).unwrap();
+        match server_msg {
+            ServerMessage::Error { message } => {
+                assert!(message.contains("subscribe failed for orders:new"));
+            }
+            other => panic!("expected Error frame on first subscribe, got {other:?}"),
+        }
+        assert_eq!(subscribe_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(JOIN_CALLS.load(Ordering::SeqCst), 0);
+
+        // Retrying Subscribe must call backend.subscribe again rather than
+        // returning a cached Subscribed response.
+        ws_tx
+            .send(tungstenite::Message::Text(subscribe_frame.into()))
+            .await
+            .unwrap();
+        let msg = tokio::time::timeout(Duration::from_secs(5), ws_rx.next())
+            .await
+            .expect("timed out waiting for retry error frame")
+            .unwrap()
+            .unwrap();
+        let server_msg: ServerMessage = serde_json::from_str(&msg.into_text().unwrap()).unwrap();
+        match server_msg {
+            ServerMessage::Error { message } => {
+                assert!(message.contains("subscribe failed for orders:new"));
+            }
+            other => panic!("expected Error frame on retry subscribe, got {other:?}"),
+        }
+        assert_eq!(subscribe_calls.load(Ordering::SeqCst), 2);
+        assert_eq!(JOIN_CALLS.load(Ordering::SeqCst), 0);
+
+        ws_tx.close().await.ok();
     }
 }

@@ -19,8 +19,14 @@ Thanks for your interest in contributing to Rapina. This document outlines the p
 
 ### Prerequisites
 
-- Rust 1.85 or later
+- Rust 1.94 or later
 - Cargo
+
+### Minimum Supported Rust Version
+
+Rapina supports Rust 1.94 and newer, and the MSRV job in CI builds the workspace on exactly that toolchain. Raising it is a deliberate change: it only happens in a minor release, never in a patch, and that release has a CHANGELOG entry under Changed saying what required it. A dependency update that needs a newer Rust waits for the next minor release.
+
+When the MSRV moves, update it everywhere it is pinned in the same PR: `rust-version` in the `rapina`, `rapina-macros` and `rapina-cli` manifests, the MSRV job in `.github/workflows/ci.yml`, the prerequisite above, and the Dockerfile in `docs/content/docs/guides/deployment.md`. `just version-check`, which CI runs too, fails if any of them disagree.
 
 ### Building
 
@@ -34,6 +40,14 @@ cargo test
 # Run the CLI locally
 cargo run -p rapina-cli -- new test-app
 ```
+
+Preferred local gate (matches the CI Check job):
+
+```bash
+just verify
+```
+
+See `AGENTS.md` for what that covers. `just verify-quick` is a faster default-features loop while iterating.
 
 ### Project Structure
 
@@ -80,8 +94,8 @@ Use conventional commit prefixes:
 
 ### Code Style
 
-- Run `cargo fmt` before committing
-- Run `cargo clippy` and address warnings
+- Prefer `just verify` before opening a PR (fmt, clippy with `--all-features`, build, tests)
+- Or run `cargo fmt`, `cargo clippy --all-targets --all-features -- -D warnings`, and `cargo test` yourself
 - Follow existing patterns in the codebase
 - Add tests for new functionality
 
@@ -105,9 +119,7 @@ Use conventional commit prefixes:
 
 ### PR Checklist
 
-- [ ] Tests pass (`cargo test`)
-- [ ] Code is formatted (`cargo fmt`)
-- [ ] No clippy warnings (`cargo clippy`)
+- [ ] `just verify` passes (or equivalent fmt / clippy `--all-features` / build / tests)
 - [ ] Documentation updated if needed
 - [ ] CHANGELOG.md updated for user-facing changes
 
