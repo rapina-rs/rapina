@@ -11,6 +11,9 @@ This file is complete from 0.10.0 onward. Earlier releases are described in thei
 
 ## [Unreleased]
 
+### Added
+- **Opt-in security response headers**: `Rapina::with_security_headers(SecurityHeadersConfig)` sets nosniff, frame denial and referrer policy by default. Applications can configure CSP, Permissions-Policy and HSTS for their content and HTTPS deployment (#857).
+
 ### Changed
 - With `jsonwebtoken` 12, `AuthConfig` now returns HTTP 500 when signing or verifying a token with an empty `JWT_SECRET` (#898).
 - `AuthConfig::from_env` now rejects an empty `JWT_SECRET`.

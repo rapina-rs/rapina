@@ -148,6 +148,41 @@ let cors = CorsConfig {
 
 ---
 
+## Security headers
+
+Opt in to response security headers without changing existing applications:
+
+```rust
+use rapina::prelude::*;
+
+Rapina::new()
+    .with_security_headers(SecurityHeadersConfig::default())
+    .discover()
+    .listen("127.0.0.1:3000")
+    .await
+```
+
+The default adds `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, and `Referrer-Policy: strict-origin-when-cross-origin`. CSP, Permissions-Policy and HSTS are intentionally unset: each needs a policy suited to the application, and HSTS should only be enabled for an HTTPS deployment. Set a field to `None` to omit it. Header values use `http::HeaderValue`, which rejects invalid header bytes when you build the config.
+
+```rust
+use rapina::prelude::*;
+use rapina::http::HeaderValue;
+
+let headers = SecurityHeadersConfig {
+    content_security_policy: Some(HeaderValue::from_static("default-src 'self'")),
+    permissions_policy: Some(HeaderValue::from_static("camera=(), microphone=()")),
+    // Enable only when the public hostname is served over HTTPS.
+    strict_transport_security: Some(HeaderValue::from_static("max-age=31536000")),
+    ..SecurityHeadersConfig::default()
+};
+
+Rapina::new().with_security_headers(headers)
+```
+
+Configured headers overwrite matching headers from handlers. Security headers wrap the middleware stack regardless of builder registration order, including early error responses. Consider a CSP `frame-ancestors` directive for clients that support it; `X-Frame-Options` is retained for older clients.
+
+---
+
 ## Request Logging
 
 Structured request/response logging built on `tracing`. By default it logs method, path, status, and duration at INFO level. Turn on extra fields with `RequestLogConfig`.
