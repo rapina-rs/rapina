@@ -64,8 +64,9 @@ release VERSION:
             -e "s/rapina = { version = \"[0-9][^\"]*\"/rapina = { version = \"{{VERSION}}\"/g" \
             -e "s/^rapina = \"[0-9][^\"]*\"/rapina = \"{{VERSION}}\"/g"
 
-    # Regenerate Cargo.lock
+    # Regenerate Cargo.lock, and the route harness lockfile that pins rapina by path
     cargo check --workspace
+    cargo update -w --manifest-path .claude/skills/verify-public-routes/harness/Cargo.toml
 
     # Refresh snapshots that embed the crate version (e.g. llms.txt footer)
     INSTA_UPDATE=always cargo test --locked -p rapina --lib introspection::llms
@@ -73,6 +74,7 @@ release VERSION:
     # Create branch, commit, push, open PR
     git checkout -b release_{{VERSION}}
     git add rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml Cargo.lock CHANGELOG.md
+    git add .claude/skills/verify-public-routes/harness/Cargo.lock
     git add docs/ rapina/examples/
     git add rapina/src/introspection/snapshots/
     git commit -m "Bump version to {{VERSION}}"
