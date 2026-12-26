@@ -13,6 +13,7 @@ This file is complete from 0.10.0 onward. Earlier releases are described in thei
 
 ### Added
 - **Opt-in security response headers**: `Rapina::with_security_headers(SecurityHeadersConfig)` sets nosniff, frame denial and referrer policy by default. Applications can configure CSP, Permissions-Policy and HSTS for their content and HTTPS deployment (#857).
+- **Auth helpers on the test client**: every integration test against a protected route spelled out `AuthConfig::create_token` plus a hand-built `Authorization` header, so the setup ran longer than the assertion — and forgot the prefix often enough to read as a 401 bug. `TestRequestBuilder::bearer(&token)` sets the header, and `as_user(&auth, subject)` mints a token for that subject and sends it; `as_user` panics naming the subject if the token cannot be created, since that is a broken test rather than a case to assert on (#851).
 
 ### Changed
 - With `jsonwebtoken` 12, `AuthConfig` now returns HTTP 500 when signing or verifying a token with an empty `JWT_SECRET` (#898).
