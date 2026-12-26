@@ -83,8 +83,45 @@ pub fn analyze_schema(schema: Schema) -> Result<AnalyzedSchema> {
     };
 
     validate_relationship_primary_keys(&analyzed)?;
+    validate_has_many_back_edges(&analyzed)?;
 
     Ok(analyzed)
+}
+
+/// SeaORM resolves `has_many` as the reverse of the target's `Related` impl
+/// for this entity. If that impl is a `has_many` too (for a self-referential
+/// field, the field itself), building the relation recurses until the stack
+/// overflows.
+fn validate_has_many_back_edges(schema: &AnalyzedSchema) -> Result<()> {
+    for entity in &schema.entities {
+        for field in &entity.fields {
+            let FieldType::HasMany { target } = &field.ty else {
+                continue;
+            };
+
+            let loops = schema
+                .entities
+                .iter()
+                .filter(|other| &other.name == target)
+                .flat_map(|other| &other.fields)
+                .any(|back| {
+                    back.implement_related
+                        && matches!(&back.ty, FieldType::HasMany { target } if *target == entity.name)
+                });
+
+            if loops {
+                return Err(syn::Error::new(
+                    field.name.span(),
+                    format!(
+                        "has_many field '{}.{}' has no belongs_to on the other side: the `Related` impl of '{}' for '{}' must be a belongs_to field (e.g. `Option<{}>`), without #[related] on the has_many",
+                        entity.name, field.name, target, entity.name, entity.name
+                    ),
+                ));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn validate_relationship_primary_keys(schema: &AnalyzedSchema) -> Result<()> {
@@ -945,6 +982,20 @@ mod tests {
         // The has_many cannot own `Related`: SeaORM derives it as the reverse
         // of the target's own impl, so `children` resolves through `parent`.
         assert_eq!(nominated(&analyzed.entities[0]), vec!["parent"]);
+    }
+
+    #[test]
+    fn test_has_many_without_back_edge_is_rejected() {
+        for input in [
+            quote! { Node { children: Vec<Node>, } },
+            quote! { Node { parent: Option<Node>, #[related] children: Vec<Node>, } },
+            quote! { Left { rights: Vec<Right>, } Right { lefts: Vec<Left>, } },
+        ] {
+            let error = analyze_schema(parse_schema(input).unwrap())
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("no belongs_to on the other side"), "{error}");
+        }
     }
 
     #[test]
