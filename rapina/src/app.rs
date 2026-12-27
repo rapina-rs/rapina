@@ -13,7 +13,8 @@ use crate::metrics::{MetricsMiddleware, MetricsRegistry, metrics_handler};
 #[cfg(feature = "compression")]
 use crate::middleware::{CompressionConfig, CompressionMiddleware};
 use crate::middleware::{
-    CorsConfig, CorsMiddleware, Middleware, MiddlewareStack, RequestLogConfig, RequestLogMiddleware,
+    CorsConfig, CorsMiddleware, Middleware, MiddlewareStack, RequestLogConfig,
+    RequestLogMiddleware, SecurityHeadersConfig, SecurityHeadersMiddleware,
 };
 #[cfg(feature = "rate-limit")]
 use crate::middleware::{RateLimitConfig, RateLimitMiddleware};
@@ -62,6 +63,8 @@ pub struct Rapina {
     pub(crate) state: AppState,
     /// The middleware stack.
     pub(crate) middlewares: MiddlewareStack,
+    /// Deferred response headers, placed outside all other middleware during preparation.
+    security_headers: Option<SecurityHeadersConfig>,
     /// Whether introspection is enabled.
     pub(crate) introspection: bool,
     /// Whether health check endpoint is enabled
@@ -159,6 +162,7 @@ impl Rapina {
             router: Router::new(),
             state: AppState::new(),
             middlewares: MiddlewareStack::new(),
+            security_headers: None,
             introspection: cfg!(debug_assertions),
             health_check: false,
             health_registry: HealthRegistry::new(),
@@ -368,6 +372,15 @@ impl Rapina {
     pub fn with_request_log(mut self, config: RequestLogConfig) -> Self {
         self.middlewares
             .add(RequestLogMiddleware::with_config(config));
+        self
+    }
+
+    /// Adds opt-in security headers to responses.
+    ///
+    /// Configure CSP and HSTS for your own content and HTTPS deployment.
+    /// Headers cover responses from middleware regardless of registration order.
+    pub fn with_security_headers(mut self, config: SecurityHeadersConfig) -> Self {
+        self.security_headers = Some(config);
         self
     }
 
@@ -1105,8 +1118,15 @@ impl Rapina {
             base_uri: self.rfc7807_base_uri.clone(),
         });
 
-        // Trace context propagation runs first so the request span carries the
-        // parent extracted from incoming headers and wraps every other layer.
+        // Apply security headers to downstream middleware, including early responses,
+        // while keeping trace context outermost.
+        if let Some(config) = self.security_headers.take() {
+            self.middlewares
+                .prepend(SecurityHeadersMiddleware::new(config));
+        }
+
+        // Trace context propagation wraps the remaining application layers so the
+        // request span carries the parent extracted from incoming headers.
         #[cfg(feature = "otel")]
         if self.telemetry_config.is_some() {
             self.middlewares

@@ -26,7 +26,7 @@ Thanks for your interest in contributing to Rapina. This document outlines the p
 
 Rapina supports Rust 1.94 and newer, and the MSRV job in CI builds the workspace on exactly that toolchain. Raising it is a deliberate change: it only happens in a minor release, never in a patch, and that release has a CHANGELOG entry under Changed saying what required it. A dependency update that needs a newer Rust waits for the next minor release.
 
-When the MSRV moves, update it everywhere it is pinned in the same PR: `rust-version` in the `rapina`, `rapina-macros` and `rapina-cli` manifests, the MSRV job in `.github/workflows/ci.yml`, the prerequisite above, and the Dockerfile in `docs/content/docs/guides/deployment.md`.
+When the MSRV moves, update it everywhere it is pinned in the same PR: `rust-version` in the `rapina`, `rapina-macros` and `rapina-cli` manifests, the MSRV job in `.github/workflows/ci.yml`, the prerequisite above, and the Dockerfile in `docs/content/docs/guides/deployment.md`. `just version-check`, which CI runs too, fails if any of them disagree.
 
 ### Building
 
