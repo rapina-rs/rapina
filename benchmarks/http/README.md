@@ -4,9 +4,9 @@ Run `bash benchmarks/http/run.sh` from the repository root. Install Rust through
 and install curl, jq and oha (tested with 1.17.0) with `brew install curl jq oha`
 or your package manager and `cargo install oha --version 1.17.0 --locked`.
 
-Both apps use four Tokio workers. The script checks status, content type and exact
-body before each HTTP/1.1 keep-alive workload. Defaults are PORT=38080,
-CONCURRENCY=50, WARMUP=5s, TRIALS=3 and DURATION=15s per trial.
+Each server runs on one Tokio worker (override with `SERVER_THREADS`). The script
+checks status, content type and exact body before each HTTP/1.1 keep-alive workload.
+Defaults are PORT=38080, CONCURRENCY=50, WARMUP=5s, TRIALS=3 and DURATION=15s per trial.
 For a smoke test run `WARMUP=1s TRIALS=1 DURATION=1s bash benchmarks/http/run.sh`.
 
 ## Workloads
@@ -42,7 +42,10 @@ microseconds. The latency columns summarize per-trial percentiles.
 Each cell shows the median followed by the observed minimum and maximum in brackets.
 With one trial the range has no information about run-to-run variability.
 
-The runner sets `TOKIO_WORKER_THREADS=1` for oha by default (override with `THREADS`).
+oha gets four threads by default (override with `THREADS`), so the server is the
+limit: in a check on an 18-core Mac the server kept its one core busy while oha used
+under half of its four. With one client thread, oha was the limit and both servers
+reached the same ceiling.
 It visits routes in table order for each server. Keep the settings, tool versions,
 source, and host comparable across runs. Each invocation creates a fresh directory
 under `TMPDIR` (default `/tmp`) or an existing `RESULTS_DIR`. Its path is printed

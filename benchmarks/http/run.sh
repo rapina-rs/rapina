@@ -17,8 +17,12 @@ concurrency=${CONCURRENCY:-50}
 for n in "$trials" "$concurrency"; do
     [[ $n =~ ^[1-9][0-9]*$ ]] || die "TRIALS and CONCURRENCY must be positive integers"
 done
-threads=${THREADS:-1}
-[[ $threads =~ ^[1-9][0-9]*$ ]] || die "THREADS must be a positive integer"
+# One server worker against four client threads keeps the server, not oha, the limit.
+threads=${THREADS:-4}
+server_threads=${SERVER_THREADS:-1}
+for n in "$threads" "$server_threads"; do
+    [[ $n =~ ^[1-9][0-9]*$ ]] || die "THREADS and SERVER_THREADS must be positive integers"
+done
 addr=127.0.0.1:$port
 base=http://$addr
 payload='{"message":"Hello, World!"}'
@@ -38,7 +42,7 @@ echo "Results: $results" >&2
     git rev-parse HEAD
     git status --short --untracked-files=no
     cksum Cargo.lock
-    echo "PORT=$port THREADS=$threads CONCURRENCY=$concurrency WARMUP=$warmup DURATION=$duration TRIALS=$trials"
+    echo "PORT=$port SERVER_THREADS=$server_threads THREADS=$threads CONCURRENCY=$concurrency WARMUP=$warmup DURATION=$duration TRIALS=$trials"
     echo "release --locked; rapina then axum; plaintext json users/42 echo"
 } > "$results/environment.txt"
 
@@ -67,7 +71,7 @@ start() {
     local peer
     peer=$("${probe[@]}" -o /dev/null -w '%{remote_ip}' "$base/plaintext" || true)
     [[ -z $peer ]] || die "$addr already in use"
-    RAPINA_HOST=127.0.0.1 RAPINA_PORT=$port RUST_LOG=off "target/release/$1-app" "$addr" >&2 &
+    TOKIO_WORKER_THREADS="$server_threads" RAPINA_HOST=127.0.0.1 RAPINA_PORT=$port RUST_LOG=off "target/release/$1-app" "$addr" >&2 &
     server=$!
     for ((i=0; i<50; i++)); do
         kill -0 "$server" 2>/dev/null || die "$1 exited during startup"

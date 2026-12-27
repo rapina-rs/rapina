@@ -33,7 +33,7 @@ async fn echo(body: Json<Message>) -> Json<Message> {
     body
 }
 
-#[tokio::main(worker_threads = 4)]
+#[tokio::main]
 async fn main() -> std::io::Result<()> {
     let addr = std::env::args().nth(1).expect("missing listen address");
     let app = Router::new()
