@@ -52,17 +52,18 @@ release VERSION:
 
     MINOR="${VERSION%.*}"
 
-    # Bump Cargo.toml package versions
-    sed -i '' 's/^version = ".*"/version = "{{VERSION}}"/' rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml
+    # Bump Cargo.toml package versions (GNU and BSD sed only agree on -i with a suffix)
+    sed -i.sedbak 's/^version = ".*"/version = "{{VERSION}}"/' rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml
 
     # Bump rapina-macros cross-reference in rapina/Cargo.toml
-    sed -i '' 's/rapina-macros = { version = "[^"]*"/rapina-macros = { version = "{{VERSION}}"/' rapina/Cargo.toml
+    sed -i.sedbak 's/rapina-macros = { version = "[^"]*"/rapina-macros = { version = "{{VERSION}}"/' rapina/Cargo.toml
 
     # Bump version references in docs and examples (excluding blog history)
     find docs/content/docs/ rapina/examples/ \( -name "*.md" -o -name "*.toml" \) \
-        | xargs sed -i '' \
+        | xargs sed -i.sedbak \
             -e "s/rapina = { version = \"[0-9][^\"]*\"/rapina = { version = \"{{VERSION}}\"/g" \
             -e "s/^rapina = \"[0-9][^\"]*\"/rapina = \"{{VERSION}}\"/g"
+    find rapina/ rapina-macros/ rapina-cli/ docs/content/docs/ -name "*.sedbak" -delete
 
     # Regenerate Cargo.lock, and the route harness lockfile that pins rapina by path
     cargo check --workspace
