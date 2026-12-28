@@ -58,8 +58,10 @@ release VERSION:
     # Bump rapina-macros cross-reference in rapina/Cargo.toml
     sed -i.sedbak 's/rapina-macros = { version = "[^"]*"/rapina-macros = { version = "{{VERSION}}"/' rapina/Cargo.toml
 
-    # Bump version references in docs and examples (excluding blog history)
+    # Bump version references in docs and examples (excluding blog history and
+    # upgrade guides, which keep the version they are about)
     find docs/content/docs/ rapina/examples/ \( -name "*.md" -o -name "*.toml" \) \
+        ! -name "upgrading-to-*.md" \
         | xargs sed -i.sedbak \
             -e "s/rapina = { version = \"[0-9][^\"]*\"/rapina = { version = \"{{VERSION}}\"/g" \
             -e "s/^rapina = \"[0-9][^\"]*\"/rapina = \"{{VERSION}}\"/g"

@@ -10,11 +10,13 @@ problem() {
   fail=1
 }
 
-# Docs and examples pin the current crate version.
+# Docs and examples pin the current crate version. Blog posts and upgrade guides
+# keep the version they were written for. The last matching glob wins in grep, so
+# --exclude stays after --include.
 VERSION=$(grep '^version' rapina/Cargo.toml | head -1 | sed 's/.*"\(.*\)"/\1/')
 MINOR="${VERSION%.*}"
 BAD=$(grep -rn 'rapina = { version = "' docs/ rapina/examples/ --exclude-dir="blog" \
-  --include="*.md" --include="*.toml" \
+  --include="*.md" --include="*.toml" --exclude="upgrading-to-*.md" \
   | grep -v "\"$VERSION\"\|\"$MINOR\"\|\"\.\.\.\"" || true)
 if [ -n "$BAD" ]; then
   problem "Outdated version references found (expected $VERSION or $MINOR):"
