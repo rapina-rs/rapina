@@ -52,20 +52,24 @@ release VERSION:
 
     MINOR="${VERSION%.*}"
 
-    # Bump Cargo.toml package versions
-    sed -i '' 's/^version = ".*"/version = "{{VERSION}}"/' rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml
+    # Bump Cargo.toml package versions (GNU and BSD sed only agree on -i with a suffix)
+    sed -i.sedbak 's/^version = ".*"/version = "{{VERSION}}"/' rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml
 
     # Bump rapina-macros cross-reference in rapina/Cargo.toml
-    sed -i '' 's/rapina-macros = { version = "[^"]*"/rapina-macros = { version = "{{VERSION}}"/' rapina/Cargo.toml
+    sed -i.sedbak 's/rapina-macros = { version = "[^"]*"/rapina-macros = { version = "{{VERSION}}"/' rapina/Cargo.toml
 
-    # Bump version references in docs and examples (excluding blog history)
+    # Bump version references in docs and examples (excluding blog history and
+    # upgrade guides, which keep the version they are about)
     find docs/content/docs/ rapina/examples/ \( -name "*.md" -o -name "*.toml" \) \
-        | xargs sed -i '' \
+        ! -name "upgrading-to-*.md" \
+        | xargs sed -i.sedbak \
             -e "s/rapina = { version = \"[0-9][^\"]*\"/rapina = { version = \"{{VERSION}}\"/g" \
             -e "s/^rapina = \"[0-9][^\"]*\"/rapina = \"{{VERSION}}\"/g"
+    find rapina/ rapina-macros/ rapina-cli/ docs/content/docs/ -name "*.sedbak" -delete
 
-    # Regenerate Cargo.lock
+    # Regenerate Cargo.lock, and the route harness lockfile that pins rapina by path
     cargo check --workspace
+    cargo update -w --manifest-path .claude/skills/verify-public-routes/harness/Cargo.toml
 
     # Refresh snapshots that embed the crate version (e.g. llms.txt footer)
     INSTA_UPDATE=always cargo test --locked -p rapina --lib introspection::llms
@@ -73,6 +77,7 @@ release VERSION:
     # Create branch, commit, push, open PR
     git checkout -b release_{{VERSION}}
     git add rapina/Cargo.toml rapina-macros/Cargo.toml rapina-cli/Cargo.toml Cargo.lock CHANGELOG.md
+    git add .claude/skills/verify-public-routes/harness/Cargo.lock
     git add docs/ rapina/examples/
     git add rapina/src/introspection/snapshots/
     git commit -m "Bump version to {{VERSION}}"

@@ -155,7 +155,7 @@ pub mod prelude {
     pub use crate::jwt::{JsonWebToken, JwksClient};
     #[cfg(feature = "rate-limit")]
     pub use crate::middleware::{KeyExtractor, RateLimitConfig};
-    pub use crate::middleware::{Middleware, Next, RequestLogConfig};
+    pub use crate::middleware::{Middleware, Next, RequestLogConfig, SecurityHeadersConfig};
     #[cfg(feature = "tower")]
     pub use crate::middleware::{RapinaService, TowerLayerMiddleware};
     #[cfg(feature = "otel")]
