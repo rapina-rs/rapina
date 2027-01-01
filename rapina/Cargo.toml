@@ -66,7 +66,7 @@ hyper-rustls = { version = "0.27.9", optional = true, features = ["http1", "http
 dashmap = "6.2.1"
 
 # SmallVec for stack-allocated path params
-smallvec = "1"
+smallvec = "2"
 
 # Compression (optional)
 flate2 = { version = "1.1", optional = true }
