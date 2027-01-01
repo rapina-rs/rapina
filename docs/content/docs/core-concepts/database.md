@@ -286,6 +286,7 @@ Rules:
 - When more than one `belongs_to` on an entity points at the same table, exactly one of them must be marked `#[related]`. Marking none, or marking more than one, is a compile error naming the entity, the target, and the fields involved.
 - A single `belongs_to` to a table needs no attribute — it is already the default connector.
 - If a `belongs_to` and a `has_many` on the same entity both target the same table, the `belongs_to` is the default connector. Mark the `has_many` with `#[related]` instead if you want it to be the connector — the `belongs_to` then falls back to a generated link like the others.
+- A `has_many` needs a `belongs_to` on the other side that owns the connector. A lone `Vec<Self>`, a self-referential `has_many` marked `#[related]`, or two entities holding only `Vec`s of each other are compile errors.
 - Two `has_many` fields to the same table aren't supported yet ([#766](https://github.com/rapina-rs/rapina/issues/766)) — SeaORM can't tell them apart without an explicit foreign key, so this is a compile error regardless of `#[related]`.
 - `#[related]` can only be used on a `belongs_to` or `has_many` field. Using it on a scalar field is a compile error.
 
