@@ -1,0 +1,10 @@
+[package]
+name = "rapina-app"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+serde.workspace = true
+tokio.workspace = true
+rapina = { path = "../../../rapina", default-features = false }

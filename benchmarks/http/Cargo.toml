@@ -1,0 +1,7 @@
+[workspace]
+members = ["rapina-app", "axum-app"]
+resolver = "3"
+
+[workspace.dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }

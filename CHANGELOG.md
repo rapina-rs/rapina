@@ -11,6 +11,9 @@ This file is complete from 0.10.0 onward. Earlier releases are described in thei
 
 ## [Unreleased]
 
+### Added
+- [HTTP benchmarks against axum](benchmarks/http/README.md) cover plaintext, JSON, path extraction and JSON echo (#856).
+
 ## [0.15.0] - 2026-12-26
 
 Thanks to @Adam-dods, @aparo, @marcus-beauregard, @MentalOfCrow, @mvanhorn, @tlq5l and @tridev-tej for their work on this release.
